@@ -14,6 +14,7 @@ const DEFAULTS: Dictionary = {
 	"max_fps": 120,
 	"quality": 1,
 	"show_fps": false,
+	"rear_mirror": true,
 }
 
 
@@ -34,6 +35,7 @@ static func sanitize_settings(value: Variant) -> Dictionary:
 	result["max_fps"] = fps if FPS_OPTIONS.has(fps) else 120
 	result["quality"] = clampi(int(source.get("quality", 1)) if (source.get("quality", 1) is int or source.get("quality", 1) is float) else 1, 0, 2)
 	result["show_fps"] = bool(source.get("show_fps", false)) if source.get("show_fps", false) is bool else false
+	result["rear_mirror"] = bool(source.get("rear_mirror", true)) if source.get("rear_mirror", true) is bool else true
 	return result
 
 

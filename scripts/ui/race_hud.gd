@@ -4,6 +4,7 @@ extends Control
 ##   • Kokpit: 8 vitesli vites göstergesi + 15 LED devir ışığı (yeşil / kırmızı / mavi, vites uyarısı yanıp söner)
 ##   • Yakınlık radarı: sol / sağda 5.5 m içinde araç varsa turuncu uyarı çubukları
 ##   • Mini harita (TrackMinimap): pit yolu, sarı sektör, Güvenlik Aracı, oyuncu en üstte
+##   • Arka ayna (görsel paket): üst ortada, Ayarlar → Ekran & Grafik → "Arka Ayna" ile kapatılabilir
 ## Sıralama kulesi, ışıklar / bayrak bandı / pit şeridi, GP strateji kutusu ve yetenek paneli RaceManager'da kalır
 ## (çalışan büyük dosya hedefli düzenlendi — bkz. Aşama 14 notu).
 
@@ -15,6 +16,7 @@ const SHIFT_FLASH_RPM: float = 0.97
 const PROXIMITY_LONG_RANGE: float = 5.5
 
 var minimap: TrackMinimap
+var cockpit_panel: PanelContainer
 var _gear_label: Label
 var _gear_caption: Label
 var _leds: Array[Panel] = []
@@ -27,6 +29,12 @@ var _flash_timer: float = 0.0
 var _radar_left: Panel
 var _radar_right: Panel
 var _last_gear_text: String = ""
+const MIRROR_SIZE: Vector2 = Vector2(360.0, 78.0)
+var _mirror_frame: PanelContainer
+var _mirror_viewport: SubViewport
+var _mirror_camera: Camera3D
+var _mirror_target: F1Car
+var _mirror_tick: int = 0
 
 
 func _init() -> void:
@@ -53,6 +61,73 @@ static func compute_gear_rpm(speed_kmh: float) -> Vector2:
 
 func setup(spline: TrackSpline, track_data: Dictionary, is_gp: bool) -> void:
 	minimap.setup_track(spline, track_data, is_gp)
+
+
+# ==============================================================================
+# ARKA AYNA (görsel paket) — üst ortada F1 tarzı mini dikiz aynası
+# ==============================================================================
+## Ana dünyayı paylaşan küçük bir SubViewport; kamera oyuncunun arka kanadının hemen arkasından geriye bakar.
+## Görüntü gerçek ayna gibi yatay çevrilir. Düşük çözünürlük + her 2 karede bir güncelleme (FPS dostu).
+func setup_rear_mirror(world: World3D, target_car: F1Car) -> void:
+	_mirror_target = target_car
+	_mirror_frame = PanelContainer.new()
+	_mirror_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mirror_frame.set_anchor(SIDE_LEFT, 0.5)
+	_mirror_frame.set_anchor(SIDE_RIGHT, 0.5)
+	_mirror_frame.offset_left = -MIRROR_SIZE.x * 0.5 - 6.0
+	_mirror_frame.offset_right = MIRROR_SIZE.x * 0.5 + 6.0
+	_mirror_frame.offset_top = 10.0
+	_mirror_frame.offset_bottom = 10.0 + MIRROR_SIZE.y + 12.0
+	var frame_style: StyleBoxFlat = UiKit.make_style(Color(0.02, 0.02, 0.025, 0.95), 22, Color(0.16, 0.17, 0.2), 3, 6, 6)
+	frame_style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	frame_style.shadow_size = 6
+	_mirror_frame.add_theme_stylebox_override("panel", frame_style)
+	add_child(_mirror_frame)
+	_mirror_viewport = SubViewport.new()
+	_mirror_viewport.size = Vector2i(int(MIRROR_SIZE.x), int(MIRROR_SIZE.y))
+	_mirror_viewport.world_3d = world
+	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_mirror_viewport.positional_shadow_atlas_size = 0
+	_mirror_frame.add_child(_mirror_viewport)
+	_mirror_camera = Camera3D.new()
+	_mirror_camera.fov = 48.0
+	_mirror_camera.near = 0.3
+	_mirror_camera.far = 450.0
+	_mirror_viewport.add_child(_mirror_camera)
+	_mirror_camera.current = true
+	var image: TextureRect = TextureRect.new()
+	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	image.texture = _mirror_viewport.get_texture()
+	image.flip_h = true
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	image.stretch_mode = TextureRect.STRETCH_SCALE
+	image.custom_minimum_size = MIRROR_SIZE
+	# Ayna camı: köşeleri yuvarlatılmış görünüm için ince iç çerçeve.
+	var glass: PanelContainer = PanelContainer.new()
+	glass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glass.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+	glass.add_theme_stylebox_override("panel", UiKit.make_style(Color.WHITE, 16, UiKit.COLOR_TRANSPARENT, 0, 0, 0))
+	glass.add_child(image)
+	_mirror_frame.add_child(glass)
+	_mirror_frame.visible = false
+
+
+func set_rear_mirror_visible(visible_now: bool) -> void:
+	if _mirror_frame != null:
+		_mirror_frame.visible = visible_now
+
+
+func update_rear_mirror() -> void:
+	if _mirror_frame == null or not _mirror_frame.visible or _mirror_target == null or not is_instance_valid(_mirror_target):
+		return
+	_mirror_tick += 1
+	if _mirror_tick % 2 != 0:
+		return
+	var xf: Transform3D = _mirror_target.global_transform
+	var eye: Vector3 = xf * Vector3(0.0, 0.95, 2.75)
+	var look: Vector3 = xf * Vector3(0.0, 0.55, 40.0)
+	_mirror_camera.global_transform = Transform3D(Basis.looking_at(look - eye, Vector3.UP), eye)
+	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func update_minimap(cars_data: Array[Dictionary], safety_car_ratio: float, yellow_sector: int) -> void:
@@ -127,14 +202,17 @@ static func compute_proximity(player_car: F1Car, all_cars: Array[F1Car], spline:
 func _build_cockpit() -> void:
 	var panel: PanelContainer = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.set_anchor(SIDE_LEFT, 0.5)
-	panel.set_anchor(SIDE_RIGHT, 0.5)
-	panel.set_anchor(SIDE_TOP, 1.0)
-	panel.set_anchor(SIDE_BOTTOM, 1.0)
-	panel.offset_left = -190.0
-	panel.offset_right = 190.0
-	panel.offset_top = -204.0
-	panel.offset_bottom = -160.0
+	# Görsel paket: sağ sütunda mini haritanın altında (araç alt ortada görünür kalır).
+	panel.set_anchor(SIDE_LEFT, 1.0)
+	panel.set_anchor(SIDE_RIGHT, 1.0)
+	panel.set_anchor(SIDE_TOP, 0.0)
+	panel.set_anchor(SIDE_BOTTOM, 0.0)
+	panel.offset_left = -408.0
+	panel.offset_right = -14.0
+	panel.offset_top = 276.0
+	panel.offset_bottom = 319.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	cockpit_panel = panel
 	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.03, 0.035, 0.05, 0.9), 10, UiKit.COLOR_BORDER, 1, 10, 4))
 	add_child(panel)
 	var row: HBoxContainer = HBoxContainer.new()

@@ -129,3 +129,33 @@ func anchor_bottom_center(bottom_margin: float = 16.0) -> void:
 	offset_top = -150.0
 	offset_bottom = -bottom_margin
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+## Görsel paket: sağ alt köşe yerleşimi (araç ekranın alt ortasında görünür kalsın diye).
+func anchor_bottom_right(right_margin: float = 14.0, bottom_margin: float = 14.0, width: float = 340.0) -> void:
+	custom_minimum_size.x = width
+	set_anchor(SIDE_LEFT, 1.0)
+	set_anchor(SIDE_RIGHT, 1.0)
+	set_anchor(SIDE_TOP, 1.0)
+	set_anchor(SIDE_BOTTOM, 1.0)
+	offset_left = -right_margin - width
+	offset_right = -right_margin
+	offset_top = -150.0
+	offset_bottom = -bottom_margin
+	grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+## Görsel paket: sağ üst sütun (mini haritanın altı) yerleşimi.
+func anchor_top_right(top: float, right_margin: float = 14.0, width: float = 394.0) -> void:
+	custom_minimum_size.x = width
+	set_anchor(SIDE_LEFT, 1.0)
+	set_anchor(SIDE_RIGHT, 1.0)
+	set_anchor(SIDE_TOP, 0.0)
+	set_anchor(SIDE_BOTTOM, 0.0)
+	offset_left = -right_margin - width
+	offset_right = -right_margin
+	offset_top = top
+	offset_bottom = top + 136.0
+	grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	grow_vertical = Control.GROW_DIRECTION_END

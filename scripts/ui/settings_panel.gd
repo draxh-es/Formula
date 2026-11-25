@@ -112,6 +112,7 @@ func _build_display_card() -> Control:
 	toggles.add_theme_constant_override("separation", 16)
 	toggles.add_child(_make_toggle("Dikey Senkron (VSync)", bool(settings.get("vsync", true)), func(pressed: bool) -> void: GameState.update_display_settings({"vsync": pressed})))
 	toggles.add_child(_make_toggle("FPS Göster", bool(settings.get("show_fps", false)), func(pressed: bool) -> void: GameState.update_display_settings({"show_fps": pressed})))
+	toggles.add_child(_make_toggle("Arka Ayna", bool(settings.get("rear_mirror", true)), func(pressed: bool) -> void: GameState.update_display_settings({"rear_mirror": pressed})))
 	vbox.add_child(toggles)
 	vbox.add_child(UiKit.make_label("Düşük: MSAA kapalı, %75 3B çözünürlük • Orta: MSAA 2x • Yüksek: MSAA 4x + FXAA, keskin gölgeler", 11, UiKit.COLOR_TEXT_DIM))
 	return panel

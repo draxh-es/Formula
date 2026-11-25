@@ -836,11 +836,13 @@ func _build_hud() -> void:
 	_race_hud = RaceHUD.new()
 	_hud_root.add_child(_race_hud)
 	_race_hud.setup(spline, track_data, _is_gp)
+	if bool(GameState.display_settings.get("rear_mirror", true)) and player != null:
+		_race_hud.setup_rear_mirror(get_viewport().world_3d, player)
 	_build_lights_panel()
 
 	_telemetry = CarTelemetryPanel.new(true)
 	_hud_root.add_child(_telemetry)
-	_telemetry.anchor_bottom_center(14.0)
+	_telemetry.anchor_top_right(326.0, 14.0, 394.0)
 
 	# Pilot pasifi telemetri etiketi (hız göstergesinin hemen üstünde, kısa ve sade).
 	_driver_passive_label = UiKit.make_label("", 13, UiKit.COLOR_TEXT, true)
@@ -871,6 +873,9 @@ func _build_hud() -> void:
 	if _is_gp:
 		_build_gp_hud()
 	_flash_box = UiKit.make_flash_container()
+	# Görsel paket: üst ortada arka ayna var; anlık mesajlar biraz aşağıda.
+	_flash_box.offset_top = 214.0
+	_flash_box.offset_bottom = 400.0
 	_hud_root.add_child(_flash_box)
 
 	_pause_panel = _build_pause_panel()
@@ -1022,14 +1027,14 @@ func _build_skills_panel() -> void:
 	_skills_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_skills_panel.set_anchor(SIDE_LEFT, 1.0)
 	_skills_panel.set_anchor(SIDE_RIGHT, 1.0)
-	_skills_panel.set_anchor(SIDE_TOP, 1.0)
-	_skills_panel.set_anchor(SIDE_BOTTOM, 1.0)
-	_skills_panel.offset_left = -268.0
+	_skills_panel.set_anchor(SIDE_TOP, 0.0)
+	_skills_panel.set_anchor(SIDE_BOTTOM, 0.0)
+	_skills_panel.offset_left = -408.0
 	_skills_panel.offset_right = -14.0
-	_skills_panel.offset_top = -60.0
-	_skills_panel.offset_bottom = -14.0
+	_skills_panel.offset_top = 470.0
+	_skills_panel.offset_bottom = 516.0
 	_skills_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_skills_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_skills_panel.grow_vertical = Control.GROW_DIRECTION_END
 	_skills_panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09, 0.84), 10, UiKit.COLOR_BORDER, 1, 10, 8))
 	_hud_root.add_child(_skills_panel)
 
@@ -1549,8 +1554,8 @@ func _build_gp_hud() -> void:
 	_pit_strip.set_anchor(SIDE_RIGHT, 0.5)
 	_pit_strip.offset_left = -260.0
 	_pit_strip.offset_right = 260.0
-	_pit_strip.offset_top = 96.0
-	_pit_strip.offset_bottom = 132.0
+	_pit_strip.offset_top = 170.0
+	_pit_strip.offset_bottom = 206.0
 	_pit_strip.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09, 0.92), 8, Color(1.0, 0.6, 0.15), 1, 14, 5))
 	var strip_box: VBoxContainer = VBoxContainer.new()
 	strip_box.add_theme_constant_override("separation", 3)
@@ -1745,8 +1750,8 @@ func _build_flag_banner() -> void:
 	_flag_banner.set_anchor(SIDE_RIGHT, 0.5)
 	_flag_banner.offset_left = -330.0
 	_flag_banner.offset_right = 330.0
-	_flag_banner.offset_top = 16.0
-	_flag_banner.offset_bottom = 84.0
+	_flag_banner.offset_top = 96.0
+	_flag_banner.offset_bottom = 164.0
 	_flag_banner_style = UiKit.make_style(Color(0.05, 0.05, 0.07, 0.94), 8, Color(1.0, 0.85, 0.1), 3, 14, 6)
 	_flag_banner.add_theme_stylebox_override("panel", _flag_banner_style)
 	var box: VBoxContainer = VBoxContainer.new()
@@ -2189,6 +2194,9 @@ func _update_cockpit_and_audio(dt: float) -> void:
 	var speed_kmh: float = player.current_speed * 3.6
 	var in_limiter: bool = player.is_in_pit()
 	var gear_rpm: Vector2 = _race_hud.update_cockpit(dt, speed_kmh, in_limiter, speed_kmh < 1.0)
+	_race_hud.set_rear_mirror_visible((race_state == RaceState.RACING or race_state == RaceState.FINISHED) and not _lights_panel.visible)
+	_race_hud.update_rear_mirror()
+	_update_hud_occlusion(dt)
 	AudioManager.update_engine_audio(speed_kmh, player.is_braking, player.is_overtake_mode, player.is_on_kerb, in_limiter, int(gear_rpm.x), gear_rpm.y)
 	_contact_sound_cooldown = maxf(_contact_sound_cooldown - dt, 0.0)
 	if player.is_in_contact and not _was_in_contact and _contact_sound_cooldown <= 0.0:
@@ -2200,6 +2208,40 @@ func _update_cockpit_and_audio(dt: float) -> void:
 		_race_hud.set_proximity_warnings(proximity.x > 0, proximity.y > 0)
 	else:
 		_race_hud.set_proximity_warnings(false, false)
+
+
+## Görsel paket: oyuncu aracı bir HUD panelinin arkasına girerse o panel yumuşakça saydamlaşır.
+func _update_hud_occlusion(dt: float) -> void:
+	if camera == null or player == null:
+		return
+	var car_rect: Rect2 = _get_player_screen_rect()
+	var panels: Array[Control] = [_gp_box, _telemetry, _skills_panel, _race_hud.cockpit_panel]
+	for panel: Control in panels:
+		if panel == null or not panel.visible:
+			continue
+		var covered: bool = car_rect.size.x > 0.0 and panel.get_global_rect().grow(-4.0).intersects(car_rect)
+		var target: float = 0.28 if covered else 1.0
+		panel.modulate.a = move_toward(panel.modulate.a, target, dt * 4.0)
+
+
+## Oyuncu aracının ekran üzerindeki yaklaşık dikdörtgeni (ön kanat ucu → arka kanat, iki yan lastik).
+func _get_player_screen_rect() -> Rect2:
+	var xf: Transform3D = player.global_transform
+	var points: Array[Vector3] = [
+		xf * Vector3(-1.0, 0.0, -2.6), xf * Vector3(1.0, 0.0, -2.6), xf * Vector3(-1.0, 0.0, 2.5), xf * Vector3(1.0, 0.0, 2.5),
+		xf * Vector3(-0.5, 1.2, 2.4), xf * Vector3(0.5, 1.2, 2.4), xf * Vector3(0.0, 1.0, -0.4)]
+	var rect: Rect2 = Rect2()
+	var first: bool = true
+	for point: Vector3 in points:
+		if camera.is_position_behind(point):
+			continue
+		var screen: Vector2 = camera.unproject_position(point)
+		if first:
+			rect = Rect2(screen, Vector2.ZERO)
+			first = false
+		else:
+			rect = rect.expand(screen)
+	return rect
 
 
 func _exit_tree() -> void:

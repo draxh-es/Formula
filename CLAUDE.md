@@ -11,7 +11,9 @@
   (AudioManager) + kokpit vites/LED, yakınlık radarı, gelişmiş mini harita (Aşama 14), JSON kayıt (oto-kayıt,
   yedekten kurtarma, pano yedeği), ekran/grafik ayarları, Oyundan Çık (Aşama 15).
 - **Görsel paket (2026-11-26):** detaylı prosedürel F1 aracı (`f1_car_visual.gd`: hiyerarşik kökler, DRS, fren ısısı,
-  kıvılcım, hasar, parça seviyesine göre aero detayları) + garajda havada süzülen 3D parça hologramları (`part_hologram.gd`).
+  kıvılcım, hasar, parça seviyesine göre aero detayları) + garajda ışık altında süzülen gerçekçi 3D parça görselleri
+  (`part_hologram.gd`, `REALISTIC_STYLE`), üst ortada arka ayna (Ayarlar/Ekran: "Arka Ayna"), hız/vites/yetenek
+  panelleri sağ sütunda; araç bir panelin arkasına girince panel saydamlaşır.
 - Kalan: `.exe` export — Godot 4.7.2 export şablonları kurulu değil (Editor → Manage Export Templates →
   Download and Install), sonra Project → Export → Windows Desktop → `build/F1AutoRacePC.exe` (`export_presets.cfg` hazır).
 - **Git deposu** (`main` dalı, 2026-11-25'te Aşama 1–11 ile başlatıldı). Her aşama bitince test edilip
