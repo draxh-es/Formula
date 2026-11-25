@@ -1,0 +1,91 @@
+class_name ChaseCamera
+extends Camera3D
+## F1 AutoRace PC — Tek sabit 3D araç arkası takip kamerası.
+##
+## Kamera geçişi / kuşbakışı YOKTUR. Kamera pist yönünü takip eder; pist boyunca konumu
+## kesindir (yüksek hızda gecikme yok), yalnızca yatay takip ve FOV yumuşatılır.
+## update_camera(delta) araçlar güncellendikten SONRA çağrılmalıdır.
+
+const BACK_DISTANCE: float = 6.8
+const HEIGHT: float = 3.2
+const LOOK_AHEAD: float = 22.0
+const LOOK_HEIGHT: float = 0.6
+const LATERAL_FOLLOW: float = 0.65
+const LATERAL_SMOOTHING: float = 7.0
+
+const FOV_BASE: float = 58.0
+const FOV_HIGH_SPEED: float = 63.5
+const FOV_OVERTAKE: float = 66.5
+const FOV_SPEED_LOW: float = 30.0     # m/sn — bu hızın altında taban FOV
+const FOV_SPEED_HIGH: float = 86.0    # m/sn — bu hızda yüksek hız FOV'u
+const FOV_SMOOTHING: float = 3.0
+
+const KERB_SHAKE: float = 0.025
+const CONTACT_SHAKE: float = 0.07
+
+var target: F1Car = null
+
+var _lateral: float = 0.0
+var _shake_time: float = 0.0
+
+
+func _init() -> void:
+	fov = FOV_BASE
+	near = 0.1
+	far = 4000.0
+	name = "ChaseCamera"
+
+
+func set_target(car: F1Car) -> void:
+	target = car
+	if car != null:
+		_lateral = car.lateral_pos * LATERAL_FOLLOW
+	snap()
+
+
+## Yumuşatmayı atlayıp kamerayı anında hedefe yerleştirir (pist değişimi / yeniden başlatma).
+func snap() -> void:
+	if target == null or target.spline == null:
+		return
+	_lateral = target.lateral_pos * LATERAL_FOLLOW
+	fov = FOV_BASE
+	_apply_transform(Vector3.ZERO)
+
+
+func update_camera(delta: float) -> void:
+	if target == null or target.spline == null:
+		return
+	var smoothing: float = 1.0 - exp(-LATERAL_SMOOTHING * delta)
+	_lateral = lerpf(_lateral, target.lateral_pos * LATERAL_FOLLOW, smoothing)
+
+	# Gerçekçi, tok hız hissi: hız ve Overtake/DRS'e göre abartısız FOV.
+	var speed_ratio: float = clampf((target.current_speed - FOV_SPEED_LOW) / (FOV_SPEED_HIGH - FOV_SPEED_LOW), 0.0, 1.0)
+	var target_fov: float = lerpf(FOV_BASE, FOV_HIGH_SPEED, speed_ratio)
+	if target.is_overtake_mode:
+		target_fov = FOV_OVERTAKE
+	fov = lerpf(fov, target_fov, 1.0 - exp(-FOV_SMOOTHING * delta))
+
+	# Bordür / temas anında çok hafif doğal titreşim.
+	_shake_time += delta
+	var amplitude: float = 0.0
+	if target.is_on_kerb and target.current_speed > 5.0:
+		amplitude = KERB_SHAKE
+	if target.is_in_contact:
+		amplitude = maxf(amplitude, CONTACT_SHAKE)
+	var shake: Vector3 = Vector3.ZERO
+	if amplitude > 0.0:
+		shake = Vector3(sin(_shake_time * 61.0) * 0.6, sin(_shake_time * 47.0 + 1.3), 0.0) * amplitude
+	_apply_transform(shake)
+
+
+func _apply_transform(shake: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	var spline: TrackSpline = target.spline
+	var margin: float = TrackSpline.CAR_TRACK_MARGIN
+	var camera_point: Vector3 = spline.get_world_position(target.distance_on_track - BACK_DISTANCE, _lateral, margin)
+	camera_point.y += HEIGHT
+	var look_point: Vector3 = spline.get_world_position(target.distance_on_track + LOOK_AHEAD, _lateral * 0.6, margin)
+	look_point.y += LOOK_HEIGHT
+	global_position = camera_point + shake
+	look_at(look_point, Vector3.UP)

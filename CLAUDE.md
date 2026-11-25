@@ -1,0 +1,56 @@
+# F1 AutoRace PC — Proje Rehberi
+
+3D F1 arcade-roguelite yarış oyunu. **Godot 4.7.2, GDScript 2.0**, Windows PC hedefli.
+15 numaralı aşamada ("Aşama N") geliştiriliyor; her aşama kullanıcının yapıştırdığı bir spec'tir.
+
+## Durum (son güncelleme: 2026-11-25)
+- **Aşama 1–11 tamamlandı ve test edildi:** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
+  6 parça + merge, 22 pilot (Max Verstappen #1), mağaza/sandık, VIP, F12 Geliştirici Paneli,
+  görevler, 30 aşamalı kariyer + 7 lig.
+- **Aşama 12 (GP lastik + pit stop) başladı:** yalnızca `scripts/gp/tire_strategy_manager.gd` yazıldı, henüz bağlı değil.
+- Kalanlar: 12 (lastik/pit), 13 (kaza/bayrak/Güvenlik Aracı/sezon/yarış ortası kayıt),
+  14 (prosedürel ses + HUD), 15 (JSON kayıt, ekran ayarları, `.exe` export).
+- **Git deposu** (`main` dalı, 2026-11-25'te Aşama 1–11 ile başlatıldı). Her aşama bitince test edilip
+  tek commit olarak kaydedilir; mesaj biçimi: `Aşama N: <kısa özet>`. Uzak depo (GitHub) henüz yok.
+  `.godot/`, `build/`, `_tmp_test/` takip edilmez; `.gd.uid` dosyaları takip edilir.
+- Git öncesi eski elle yedekler: `Documents\F1AutoRacePC_backup_asama4…11` (artık gerek yok, silinebilir).
+
+## Kesin kurallar (her aşamada geçerli)
+- Tüm oyun içi metinler **Türkçe** (Türkçe büyük harf için `i→İ`, `ı→I` dönüşümü yapan yardımcıları kullan).
+- Harici 3D model / doku / ses dosyası **yok**; her şey kodla üretilir. `.tscn` dosyalarına rastgele `uid://` yazma.
+- Tipli GDScript (tipli değişkenler, `Array[T]`). Tüm UI düğümleri kodla kurulur.
+- **Gerçekçi F1 değerleri:** her şey birleşse de (parçalar + pilot + VIP + kartlar + DRS) azami hız **362 km/s**,
+  dinamik hız çarpanı en fazla **1.16x**. AI'da rubber-banding yok.
+- **Saf şans:** kutularda/sandıklarda garanti / pity sayacı **asla** yok. VIP şansı yalnızca Epik+ oranına **nispi**
+  çarpan (VIP 1/2/3: ×1.10/×1.20/×1.35); fark en düşük nadirlikten düşülür, toplam %100.
+- Kamera geçişi yok (sabit araç arkası), manuel boost tuşu yok; sürüş A/D veya ←/→ ile serbest yatay (-1..+1).
+- 5 turluk Normal/Kariyer/Lig yarışları 8 araç ve rastgele pistte (üst üste aynı pist yok).
+  Lastik/pit/bayrak/sezon **yalnızca** Gerçek GP modunda (40–60 tur, 22 araç).
+
+## Mimari
+- Autoload'lar (`project.godot` sırası): `GameConstants`, `EventBus`, `GameState`, `TrackDatabase`, `DevConsole`.
+  Aşama 14–15'te `AudioManager` eklenecek ve sıra: GameConstants, EventBus, TrackDatabase, AudioManager, GameState, DevConsole.
+- Tüm oyuncu verisi `GameState`'te; değişiklikler yalnızca onun metotlarıyla yapılır ve `EventBus` sinyallerini yayar.
+  Kalıcı veriler saf `Dictionary`/`Array` (Aşama 15'te JSON'a yazılacak).
+- Klasörler: `scripts/autoload`, `car`, `race`, `track`, `cards`, `garage`, `drivers`, `economy`, `missions`,
+  `progression`, `gp`, `ui`.
+- Parça anahtarı `part_type` (eski `type` hâlâ okunur). Pilot kimlikleri `max_verstappen` biçiminde.
+  AI araçları nötr (1.0) parça statlarıyla; lig/kariyer temposu `RaceGridData.build_grid(..., grid_options)` ile.
+- Ana menü ekranları (`garage`, `drivers`, `shop`, `missions`, `race_modes`, `leagues`, `vip`, `settings`)
+  **kendi kendini yeniler**; `main_menu.gd` bunları `state_changed`'de yeniden kurmaz (`SELF_REFRESHING_SCREENS`).
+- Büyük yarış dosyaları (`race_manager.gd`, `f1_car.gd`) çalışıyor; gereksiz yere baştan yazma, hedefli düzenle.
+
+## Test yöntemi
+- Derleme kontrolü:
+  `Godot_v4.7.2-stable_win64_console.exe --headless --path <proje> --editor --quit` → çıktıda `SCRIPT ERROR` / `Parse Error` olmamalı.
+- Mantık/yarış testi: proje içinde geçici `_tmp_test/` sahnesi yaz, `--headless --fixed-fps 30 res://_tmp_test/x.tscn` ile çalıştır,
+  bitince klasörü sil.
+- Arayüz kontrolü: `--headless` olmadan çalıştırıp `get_viewport().get_texture().get_image().save_png(...)` ile
+  ekran görüntüsü al ve incele.
+- Test sırasında profil sıfırlanabilir (`GameState.reset_to_defaults(false)`); kalıcı kayıt henüz yok (Aşama 15).
+
+## Yanıt biçimi (kullanıcının tercihi)
+- Spec'ler "tam dosyayı ver" der; dosyalar doğrudan projeye tam halleriyle yazılır, sohbete yapıştırılmaz —
+  istenirse belirli bir dosya gösterilir.
+- Yanıtın sonunda: test sonuçları, spec'ten sapmalar, güncel klasör ağacı ve
+  "Aşama N tamamlandı, Aşama N+1 için hazırım".

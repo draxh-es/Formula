@@ -1,0 +1,209 @@
+class_name SettingsPanel
+extends Control
+## F1 AutoRace PC — Ayarlar sekmesi.
+##   • Profil: oyuncu adı, pilot takım renkleri
+##   • Kontrol rehberi
+##   • Geliştirici modu (F1DEV kodu → F12 Hile Paneli)
+
+const COLOR_DEV: Color = Color(1.0, 0.55, 0.15)
+const COLOR_ACTIVE: Color = Color(0.25, 0.92, 0.5)
+
+var _root: VBoxContainer
+var _refresh_queued: bool = false
+var _name_edit: LineEdit
+var _livery_check: CheckButton
+var _dev_box: VBoxContainer
+var _dev_code_edit: LineEdit
+
+
+func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	_root = VBoxContainer.new()
+	_root.add_theme_constant_override("separation", 14)
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.minimum_size_changed.connect(update_minimum_size)
+	add_child(_root)
+
+	var top: HBoxContainer = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 14)
+	_root.add_child(top)
+	top.add_child(_build_profile_card())
+	top.add_child(_build_controls_card())
+	_root.add_child(_build_dev_card())
+	_build_extra_sections()
+
+	EventBus.dev_mode_changed.connect(func(_unlocked: bool) -> void: _queue_refresh())
+	EventBus.drivers_updated.connect(_queue_refresh)
+	_refresh_all()
+
+
+func _get_minimum_size() -> Vector2:
+	if _root == null:
+		return Vector2.ZERO
+	return _root.get_combined_minimum_size()
+
+
+func _queue_refresh() -> void:
+	if _refresh_queued:
+		return
+	_refresh_queued = true
+	_refresh_all.call_deferred()
+
+
+func _refresh_all() -> void:
+	_refresh_queued = false
+	if not is_inside_tree():
+		return
+	if _livery_check.button_pressed != GameState.use_driver_livery:
+		_livery_check.set_pressed_no_signal(GameState.use_driver_livery)
+	_rebuild_dev_box()
+
+
+## Sonraki aşamaların ek kartları (ses, ekran, kayıt) için kanca.
+func _build_extra_sections() -> void:
+	var info: Label = UiKit.make_label("Ses ayarları Aşama 14'te, grafik/ekran ayarları ve kalıcı kayıt yönetimi Aşama 15'te tam aktif olacak.", 12, UiKit.COLOR_TEXT_DIM)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_root.add_child(info)
+
+
+# ==============================================================================
+# PROFİL
+# ==============================================================================
+func _build_profile_card() -> Control:
+	var panel: PanelContainer = _make_card()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vbox: VBoxContainer = panel.get_child(0) as VBoxContainer
+	vbox.add_child(UiKit.make_label("PROFİL AYARLARI", 14, UiKit.COLOR_TEXT, true))
+	vbox.add_child(UiKit.make_label("Oyuncu Adı", 12, UiKit.COLOR_TEXT_DIM, true))
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_name_edit = LineEdit.new()
+	_name_edit.text = GameState.player_name
+	_name_edit.max_length = 24
+	_name_edit.placeholder_text = "Oyuncu adı"
+	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_name_edit.custom_minimum_size = Vector2(0.0, 36.0)
+	_name_edit.text_submitted.connect(func(_text: String) -> void: _save_name())
+	row.add_child(_name_edit)
+	var save: Button = UiKit.make_button("Kaydet", _save_name, true, 13, 36.0)
+	save.custom_minimum_size.x = 100.0
+	row.add_child(save)
+	vbox.add_child(row)
+
+	_livery_check = CheckButton.new()
+	_livery_check.text = "Pilotun Takım Renklerini Aracımda Kullan"
+	_livery_check.focus_mode = Control.FOCUS_NONE
+	_livery_check.add_theme_color_override("font_color", UiKit.COLOR_TEXT)
+	_livery_check.add_theme_color_override("font_pressed_color", UiKit.COLOR_TEXT)
+	_livery_check.add_theme_color_override("font_hover_color", Color.WHITE)
+	_livery_check.button_pressed = GameState.use_driver_livery
+	_livery_check.toggled.connect(func(pressed: bool) -> void: GameState.set_use_driver_livery(pressed))
+	vbox.add_child(_livery_check)
+	return panel
+
+
+func _save_name() -> void:
+	var cleaned: String = _name_edit.text.strip_edges()
+	GameState.set_player_name(cleaned)
+	_name_edit.text = GameState.player_name
+	EventBus.notification_pushed.emit("Oyuncu adı kaydedildi: %s" % GameState.player_name, UiKit.COLOR_SUCCESS)
+
+
+# ==============================================================================
+# KONTROL REHBERİ
+# ==============================================================================
+func _build_controls_card() -> Control:
+	var panel: PanelContainer = _make_card()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vbox: VBoxContainer = panel.get_child(0) as VBoxContainer
+	vbox.add_child(UiKit.make_label("KONTROL REHBERİ", 14, UiKit.COLOR_TEXT, true))
+	var rows: Array = [
+		["A / D  veya  ← / →", "Serbest yatay sürüş (-1.0 ↔ +1.0)"],
+		["TAB", "Tam sıralama (22 araç)"],
+		["1 / 2 / 3", "Hızlı yetenek kartı seçimi"],
+		["R", "Kartları yenile (VIP)"],
+		["P", "GP: pit iste / iptal"],
+		["ESC", "Duraklat / Menü"],
+		["F12", "Geliştirici Paneli"],
+	]
+	for entry: Variant in rows:
+		var pair: Array = entry
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var key_chip: PanelContainer = PanelContainer.new()
+		key_chip.custom_minimum_size = Vector2(150.0, 0.0)
+		key_chip.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.03, 0.035, 0.05), 5, UiKit.COLOR_BORDER, 1, 8, 2))
+		key_chip.add_child(UiKit.make_label(String(pair[0]), 12, UiKit.COLOR_PLAYER, true))
+		row.add_child(key_chip)
+		var description: Label = UiKit.make_label(String(pair[1]), 12, UiKit.COLOR_TEXT)
+		description.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(description)
+		vbox.add_child(row)
+	return panel
+
+
+# ==============================================================================
+# GELİŞTİRİCİ MODU
+# ==============================================================================
+func _build_dev_card() -> Control:
+	var panel: PanelContainer = _make_card(COLOR_DEV.darkened(0.4))
+	_dev_box = panel.get_child(0) as VBoxContainer
+	return panel
+
+
+func _rebuild_dev_box() -> void:
+	for child: Node in _dev_box.get_children():
+		_dev_box.remove_child(child)
+		child.queue_free()
+	_dev_box.add_child(UiKit.make_label("GELİŞTİRİCİ MODU (DEVELOPER CODE)", 14, COLOR_DEV, true))
+	if not GameState.dev_mode_unlocked:
+		_dev_box.add_child(UiKit.make_label("Geliştirici kodunu girerek test/hile panelini açabilirsin.", 12, UiKit.COLOR_TEXT_DIM))
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		_dev_code_edit = LineEdit.new()
+		_dev_code_edit.placeholder_text = "Geliştirici kodunu girin..."
+		_dev_code_edit.secret = true
+		_dev_code_edit.custom_minimum_size = Vector2(260.0, 36.0)
+		_dev_code_edit.text_submitted.connect(func(_text: String) -> void: _verify_code())
+		row.add_child(_dev_code_edit)
+		var verify: Button = UiKit.make_button("Kodu Doğrula", _verify_code, true, 13, 36.0)
+		verify.custom_minimum_size.x = 140.0
+		row.add_child(verify)
+		_dev_box.add_child(row)
+	else:
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var badge: PanelContainer = PanelContainer.new()
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		badge.add_theme_stylebox_override("panel", UiKit.make_style(COLOR_ACTIVE, 5, UiKit.COLOR_TRANSPARENT, 0, 10, 4))
+		badge.add_child(UiKit.make_label("GELİŞTİRİCİ MODU AKTİF", 12, Color(0.03, 0.08, 0.04), true))
+		row.add_child(badge)
+		var open: Button = UiKit.make_button("Geliştirici Hile Panelini Aç (F12)", func() -> void: EventBus.dev_console_toggle_requested.emit(), false, 13, 36.0)
+		open.custom_minimum_size.x = 280.0
+		row.add_child(open)
+		_dev_box.add_child(row)
+		var hint: Label = UiKit.make_label("Hızlı metin kodları (panel komut satırı): HELP • PARA <miktar> • ELMAS <miktar> • VIP <0-3> • VERSTAPPEN • TUM_PILOTLAR • MAX_PARCA • KUTU <adet> • KUPA <miktar> • SIFIRLA", 11, UiKit.COLOR_TEXT_DIM)
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_dev_box.add_child(hint)
+
+
+func _verify_code() -> void:
+	if _dev_code_edit == null:
+		return
+	var ok: bool = GameState.unlock_dev_mode(_dev_code_edit.text)
+	_dev_code_edit.text = ""
+	if ok:
+		_queue_refresh()
+
+
+# ==============================================================================
+# YARDIMCILAR
+# ==============================================================================
+func _make_card(border: Color = UiKit.COLOR_BORDER) -> PanelContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.08, 0.09, 0.12), 10, border, 1, 16, 14))
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	panel.add_child(vbox)
+	return panel

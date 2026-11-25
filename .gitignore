@@ -1,0 +1,15 @@
+# Godot 4 önbelleği ve içe aktarma verisi (otomatik üretilir)
+.godot/
+
+# Export çıktıları (Aşama 15: build/F1AutoRacePC.exe)
+build/
+*.exe
+*.pck
+
+# Geçici test sahneleri
+_tmp_test/
+
+# İşletim sistemi dosyaları
+.DS_Store
+Thumbs.db
+desktop.ini
