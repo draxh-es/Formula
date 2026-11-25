@@ -55,6 +55,8 @@ var missions: Dictionary = {}
 var gp_season_state: Dictionary = {}
 var saved_mid_race_gp: Dictionary = {}
 var career_stats: Dictionary = {}
+## Aşama 14: ses ayarları (0..1). Profil sıfırlamasından etkilenmez.
+var audio_settings: Dictionary = {"master": 0.80, "engine": 0.55, "sfx": 0.80, "ui": 0.75, "muted": false}
 
 # ------------------------------------------------------------------------------
 # Yarış başlatma ayarı (ana menü -> race_scene)
@@ -329,6 +331,16 @@ func set_player_name(new_name: String) -> void:
 	var cleaned: String = new_name.strip_edges()
 	player_name = cleaned if not cleaned.is_empty() else DEFAULT_PLAYER_NAME
 	EventBus.state_changed.emit()
+
+
+## Aşama 14: ses ayarlarını günceller ve AudioManager'a uygular. key: master / engine / sfx / ui / muted.
+func update_audio_settings(changes: Dictionary) -> void:
+	for key: Variant in changes.keys():
+		if String(key) == "muted":
+			audio_settings["muted"] = bool(changes[key])
+		elif ["master", "engine", "sfx", "ui"].has(String(key)):
+			audio_settings[String(key)] = clampf(float(changes[key]), 0.0, 1.0)
+	AudioManager.apply_audio_settings(audio_settings)
 
 
 func get_active_driver_display_name() -> String:

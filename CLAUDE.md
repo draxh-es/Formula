@@ -4,12 +4,13 @@
 15 numaralı aşamada ("Aşama N") geliştiriliyor; her aşama kullanıcının yapıştırdığı bir spec'tir.
 
 ## Durum (son güncelleme: 2026-11-25)
-- **Aşama 1–13 tamamlandı ve test edildi:** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
+- **Aşama 1–14 tamamlandı ve test edildi:** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
   6 parça + merge, 22 pilot (Max Verstappen #1), mağaza/sandık, VIP, F12 Geliştirici Paneli,
   görevler, 30 aşamalı kariyer + 7 lig, GP lastik/pit stop (Aşama 12), kazalar/bayraklar/Güvenlik Aracı/
-  kırmızı bayrak, 25 yarışlık GP sezonu ve yarış ortası kaydet-devam et (Aşama 13).
+  kırmızı bayrak, 25 yarışlık GP sezonu ve yarış ortası kaydet-devam et (Aşama 13), prosedürel ses
+  (AudioManager) + kokpit vites/LED, yakınlık radarı, gelişmiş mini harita (Aşama 14).
 - Kalanlar:
-  14 (prosedürel ses + HUD), 15 (JSON kayıt, ekran ayarları, `.exe` export).
+  15 (JSON kayıt, ekran ayarları, `.exe` export).
 - **Git deposu** (`main` dalı, 2026-11-25'te Aşama 1–11 ile başlatıldı). Her aşama bitince test edilip
   tek commit olarak kaydedilir; mesaj biçimi: `Aşama N: <kısa özet>`. Uzak depo (GitHub) henüz yok.
   `.godot/`, `build/`, `_tmp_test/` takip edilmez; `.gd.uid` dosyaları takip edilir.
@@ -28,8 +29,7 @@
   Lastik/pit/bayrak/sezon **yalnızca** Gerçek GP modunda (40–60 tur, 22 araç).
 
 ## Mimari
-- Autoload'lar (`project.godot` sırası): `GameConstants`, `EventBus`, `GameState`, `TrackDatabase`, `DevConsole`.
-  Aşama 14–15'te `AudioManager` eklenecek ve sıra: GameConstants, EventBus, TrackDatabase, AudioManager, GameState, DevConsole.
+- Autoload'lar (`project.godot` sırası): `GameConstants`, `EventBus`, `TrackDatabase`, `AudioManager`, `GameState`, `DevConsole`.
 - Tüm oyuncu verisi `GameState`'te; değişiklikler yalnızca onun metotlarıyla yapılır ve `EventBus` sinyallerini yayar.
   Kalıcı veriler saf `Dictionary`/`Array` (Aşama 15'te JSON'a yazılacak).
 - Klasörler: `scripts/autoload`, `car`, `race`, `track`, `cards`, `garage`, `drivers`, `economy`, `missions`,

@@ -151,8 +151,8 @@ func trigger_incident(kind: int, all_cars: Array[F1Car], player_car: F1Car, spli
 			victim.lateral_pos = clampf(victim.lateral_pos + (0.6 if victim.lateral_pos <= 0.0 else -0.6), -1.0, 1.0)
 			yellow_sector = spline.get_sector_at(victim.distance_on_track)
 			flag_timer = _rng.randf_range(YELLOW_DURATION_MIN, YELLOW_DURATION_MAX)
-			last_incident_text = "%s savruldu — Sektör %d" % [victim.driver_name, yellow_sector + 1]
-			_set_flag(GameConstants.FlagState.YELLOW, "SARI BAYRAK — SEKTÖR %d • %s SAVRULDU • SOLLAMA YASAK" % [yellow_sector + 1, _upper(victim.driver_name)])
+			last_incident_text = "%s savruldu — Sektör %d" % [victim.driver_name, yellow_sector]
+			_set_flag(GameConstants.FlagState.YELLOW, "SARI BAYRAK — SEKTÖR %d • %s SAVRULDU • SOLLAMA YASAK" % [yellow_sector, _upper(victim.driver_name)])
 		GameConstants.FlagState.VSC:
 			if victim != null:
 				var reason: String = MECHANICAL_REASONS[_rng.randi_range(0, MECHANICAL_REASONS.size() - 1)]

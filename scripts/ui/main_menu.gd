@@ -162,6 +162,9 @@ var _refresh_queued: bool = false
 # YAŞAM DÖNGÜSÜ
 # ==============================================================================
 func _ready() -> void:
+	# Aşama 14: menüde motor sesi kapalı, kayıtlı ses ayarları uygulanır.
+	AudioManager.stop_engine_audio()
+	AudioManager.apply_audio_settings(GameState.audio_settings)
 	_build_ui()
 	_connect_signals()
 	_refresh_top_bar()

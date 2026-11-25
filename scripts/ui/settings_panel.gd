@@ -4,6 +4,7 @@ extends Control
 ##   • Profil: oyuncu adı, pilot takım renkleri
 ##   • Kontrol rehberi
 ##   • Geliştirici modu (F1DEV kodu → F12 Hile Paneli)
+##   • Ses (Aşama 14): sessiz + 4 kaydırıcı + test
 
 const COLOR_DEV: Color = Color(1.0, 0.55, 0.15)
 const COLOR_ACTIVE: Color = Color(0.25, 0.92, 0.5)
@@ -60,11 +61,82 @@ func _refresh_all() -> void:
 	_rebuild_dev_box()
 
 
-## Sonraki aşamaların ek kartları (ses, ekran, kayıt) için kanca.
+## Ek kartlar: Aşama 14 ses; Aşama 15 ekran + kayıt yönetimi (_build_stage15_cards).
 func _build_extra_sections() -> void:
-	var info: Label = UiKit.make_label("Ses ayarları Aşama 14'te, grafik/ekran ayarları ve kalıcı kayıt yönetimi Aşama 15'te tam aktif olacak.", 12, UiKit.COLOR_TEXT_DIM)
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_root.add_child(info)
+	_root.add_child(_build_audio_card())
+	_build_stage15_cards()
+
+
+## Aşama 15 kartları için kanca.
+func _build_stage15_cards() -> void:
+	pass
+
+
+# ==============================================================================
+# SES (Aşama 14)
+# ==============================================================================
+func _build_audio_card() -> Control:
+	var panel: PanelContainer = _make_card()
+	var vbox: VBoxContainer = panel.get_child(0) as VBoxContainer
+	var header: HBoxContainer = HBoxContainer.new()
+	var title: Label = UiKit.make_label("SES", 15, UiKit.COLOR_TEXT, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var mute: CheckButton = CheckButton.new()
+	mute.text = "Tüm Sesi Kapat"
+	mute.focus_mode = Control.FOCUS_NONE
+	mute.button_pressed = bool(GameState.audio_settings.get("muted", false))
+	mute.toggled.connect(func(pressed: bool) -> void: GameState.update_audio_settings({"muted": pressed}))
+	header.add_child(mute)
+	vbox.add_child(header)
+	vbox.add_child(UiKit.make_label("Tüm sesler kodla üretilir (V6 turbo hibrit motor sentezi + efektler); harici ses dosyası yoktur.", 11, UiKit.COLOR_TEXT_DIM))
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 6)
+	for entry: Array in [["master", "Ana Ses"], ["engine", "Motor Sesi"], ["sfx", "Efektler"], ["ui", "Arayüz"]]:
+		var key: String = String(entry[0])
+		var label: Label = UiKit.make_label(String(entry[1]), 13, UiKit.COLOR_TEXT)
+		label.custom_minimum_size.x = 120.0
+		grid.add_child(label)
+		var slider: HSlider = HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 100.0
+		slider.step = 1.0
+		slider.focus_mode = Control.FOCUS_NONE
+		slider.custom_minimum_size = Vector2(320.0, 24.0)
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.value = float(GameState.audio_settings.get(key, 0.8)) * 100.0
+		var value_label: Label = UiKit.make_label("%%%d" % roundi(slider.value), 13, UiKit.COLOR_PLAYER, true)
+		value_label.custom_minimum_size.x = 50.0
+		slider.value_changed.connect(func(value: float) -> void:
+			value_label.text = "%%%d" % roundi(value)
+			GameState.update_audio_settings({key: value / 100.0}))
+		slider.drag_ended.connect(func(_changed: bool) -> void:
+			if key == "ui":
+				AudioManager.play_ui_click()
+			elif key != "engine":
+				AudioManager.play_lap_complete(false))
+		grid.add_child(slider)
+		grid.add_child(value_label)
+	vbox.add_child(grid)
+	var test_row: HBoxContainer = HBoxContainer.new()
+	test_row.add_theme_constant_override("separation", 8)
+	test_row.add_child(UiKit.make_button("Ses Testi (Efekt)", func() -> void: AudioManager.play_race_finish(true), false, 12, 30.0))
+	test_row.add_child(UiKit.make_button("Motor Sesi Testi (2 sn)", _test_engine, false, 12, 30.0))
+	vbox.add_child(test_row)
+	return panel
+
+
+func _test_engine() -> void:
+	AudioManager.start_engine_audio()
+	var tween: Tween = create_tween()
+	tween.tween_method(func(speed: float) -> void:
+		var gear_rpm: Vector2 = RaceHUD.compute_gear_rpm(speed)
+		AudioManager.update_engine_audio(speed, false, false, false, false, int(gear_rpm.x), gear_rpm.y), 60.0, 320.0, 2.0)
+	tween.tween_callback(AudioManager.stop_engine_audio)
+
+
 
 
 # ==============================================================================

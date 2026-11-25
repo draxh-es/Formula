@@ -19,8 +19,9 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 
 GameConstants="*res://scripts/autoload/game_constants.gd"
 EventBus="*res://scripts/autoload/event_bus.gd"
-GameState="*res://scripts/autoload/game_state.gd"
 TrackDatabase="*res://scripts/autoload/track_database.gd"
+AudioManager="*res://scripts/autoload/audio_manager.gd"
+GameState="*res://scripts/autoload/game_state.gd"
 DevConsole="*res://scripts/autoload/dev_console_layer.gd"
 
 [display]

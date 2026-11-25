@@ -68,6 +68,8 @@ static func make_button(text: String, callback: Callable, accent: bool = false, 
 	button.add_theme_color_override("font_color", COLOR_TEXT if not accent else Color.WHITE)
 	button.add_theme_color_override("font_hover_color", Color.WHITE)
 	button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	# Aşama 14: tüm menü düğmelerinde prosedürel tıklama sesi.
+	button.pressed.connect(AudioManager.play_ui_click)
 	button.pressed.connect(callback)
 	return button
 

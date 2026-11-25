@@ -144,9 +144,12 @@ var _season_summary: Dictionary = {}
 var _grid_entries: Array[Dictionary] = []
 var _pause_save_button: Button
 var _gp_box_signature: String = ""
+# Aşama 14: HUD bileşeni + ses durumu.
+var _race_hud: RaceHUD
+var _was_in_contact: bool = false
+var _contact_sound_cooldown: float = 0.0
 var _driver_passive_label: Label
 var _driver_passive_tween: Tween
-var _minimap: RaceMiniMap
 var _telemetry: CarTelemetryPanel
 var _flash_box: VBoxContainer
 var _lights_panel: PanelContainer
@@ -350,6 +353,7 @@ func _create_grid() -> void:
 			car.set_card_manager(card_manager)
 			car.pit_entry_started.connect(func(_c: F1Car) -> void: _pit_message_until = 0.0)
 			car.pit_stop_completed.connect(_on_player_pit_completed)
+			car.pit_box_started.connect(func(_c: F1Car, _d: float, _n: int) -> void: AudioManager.play_pit_wheelgun())
 			car.overtake_completed.connect(_on_player_overtake)
 			car.overtake_mode_triggered.connect(_on_player_overtake_mode)
 			car.driver_passive_triggered.connect(_on_driver_passive_triggered)
@@ -379,6 +383,8 @@ func _update_lights(dt: float) -> void:
 
 
 func _lights_out() -> void:
+	AudioManager.play_start_light_beep(true)
+	AudioManager.start_engine_audio()
 	_set_lights(0)
 	race_state = RaceState.RACING
 	triggered_gates_this_lap.clear()
@@ -403,6 +409,8 @@ func _lights_out() -> void:
 
 
 func _set_lights(count: int) -> void:
+	if count > 0 and race_state == RaceState.LIGHTS:
+		AudioManager.play_start_light_beep(false)
 	builder.set_start_lights(count)
 	for i: int in range(_light_bulbs.size()):
 		_light_bulbs[i].add_theme_stylebox_override("panel", _style_bulb_on if i < count else _style_bulb_off)
@@ -434,6 +442,9 @@ func _on_car_lap_completed(car: F1Car, completed_lap: int, lap_time: float) -> v
 	if car == player:
 		if new_fastest:
 			UiKit.flash_message(_flash_box, "EN HIZLI TUR  %s" % UiKit.format_lap_time(lap_time), Color(0.75, 0.35, 1.0))
+		AudioManager.play_lap_complete(new_fastest or is_equal_approx(lap_time, player.best_lap_time))
+		if new_fastest:
+			pass
 		elif completed_lap + 1 == total_laps:
 			UiKit.flash_message(_flash_box, "SON TUR", UiKit.COLOR_PLAYER)
 		else:
@@ -452,6 +463,7 @@ func _on_player_new_lap() -> void:
 
 func _on_player_overtake(_car: F1Car, _target: F1Car) -> void:
 	UiKit.flash_message(_flash_box, "+1 SOLLAMA", UiKit.COLOR_SUCCESS)
+	AudioManager.play_overtake_success()
 	if card_manager != null and card_manager.on_player_overtake(player):
 		UiKit.flash_message(_flash_box, "SOLLAMA İVMESİ!", SkillCardDatabase.get_category_color(SkillCardDatabase.CATEGORY_TRIGGER), 0.7)
 	# Aşama 10: sollama görevleri (toplam + tek yarıştaki en yüksek).
@@ -517,6 +529,7 @@ func _on_driver_passive_triggered(_car: F1Car, passive_id: String) -> void:
 
 func _on_player_overtake_mode(_car: F1Car) -> void:
 	UiKit.flash_message(_flash_box, "OVERTAKE / DRS", UiKit.COLOR_OVERTAKE, 0.7)
+	AudioManager.play_overtake_drs()
 
 
 func _on_player_finished() -> void:
@@ -539,6 +552,7 @@ func _on_player_finished() -> void:
 		GameState.clear_saved_mid_race_gp()
 		_record_season_round()
 	UiKit.flash_message(_flash_box, "YARIŞ BİTTİ  •  P%d" % player_position, UiKit.COLOR_PLAYER, 1.6)
+	AudioManager.play_race_finish(player_position >= 1 and player_position <= 3)
 	race_finished.emit(_results)
 	var tween: Tween = create_tween()
 	tween.tween_interval(RESULTS_DELAY)
@@ -668,6 +682,8 @@ func _open_card_selection(gate_index: int, lap: int) -> void:
 		_current_lap_info = "TUR %d • 3 KARTTAN 1'İNİ SEÇ" % lap
 	get_tree().paused = true
 	_card_overlay.open_choices(_current_choices, remaining_rerolls, _current_lap_info)
+	AudioManager.play_card_open()
+	AudioManager.set_engine_paused(true)
 
 
 func _on_card_selected(card: Dictionary) -> void:
@@ -681,6 +697,8 @@ func _on_card_selected(card: Dictionary) -> void:
 	var color: Color = card.get("rarity_color", UiKit.COLOR_TEXT)
 	UiKit.flash_message(_flash_box, "%s: %s Aktif!" % [String(card.get("rarity_label", "")), String(card.get("name", ""))], color, 1.3)
 	card_chosen.emit(card)
+	AudioManager.play_card_select()
+	AudioManager.set_engine_paused(false)
 	GameState.record_mission_progress("cards_selected", 1)
 	_refresh_card_badges()
 
@@ -694,6 +712,8 @@ func _on_reroll_requested() -> void:
 		exclude.append(String(card.get("id", "")))
 	_current_choices = SkillCardDatabase.roll_card_choices(CARD_CHOICE_COUNT, GameState.vip_level, exclude)
 	_card_overlay.open_choices(_current_choices, remaining_rerolls, _current_lap_info)
+	AudioManager.play_card_open()
+	AudioManager.set_engine_paused(true)
 
 
 ## GP modu sayaç metni: "Sonraki Kart: Tur 5" veya "BU TUR KART KAPISI AKTİF!".
@@ -765,6 +785,7 @@ func _gap_text(car: F1Car, index: int) -> String:
 func _set_paused(paused: bool) -> void:
 	get_tree().paused = paused
 	_pause_panel.visible = paused
+	AudioManager.set_engine_paused(paused)
 
 
 func _restart_race() -> void:
@@ -811,7 +832,10 @@ func _build_hud() -> void:
 	layer.add_child(_hud_root)
 
 	_build_left_panel()
-	_build_minimap_panel()
+	# Aşama 14: kokpit (vites + 15 LED), yakınlık radarı ve gelişmiş mini harita.
+	_race_hud = RaceHUD.new()
+	_hud_root.add_child(_race_hud)
+	_race_hud.setup(spline, track_data, _is_gp)
 	_build_lights_panel()
 
 	_telemetry = CarTelemetryPanel.new(true)
@@ -827,8 +851,8 @@ func _build_hud() -> void:
 	_driver_passive_label.set_anchor(SIDE_BOTTOM, 1.0)
 	_driver_passive_label.offset_left = -200.0
 	_driver_passive_label.offset_right = 200.0
-	_driver_passive_label.offset_top = -176.0
-	_driver_passive_label.offset_bottom = -156.0
+	_driver_passive_label.offset_top = -236.0
+	_driver_passive_label.offset_bottom = -212.0
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
@@ -966,24 +990,6 @@ func _create_tower_row() -> PanelContainer:
 		"row": row, "position": position_label, "strip": strip, "name": name_label, "tire": tire_label, "gap": gap_label, "player_style": false,
 	})
 	return row
-
-
-func _build_minimap_panel() -> void:
-	var map_panel: PanelContainer = PanelContainer.new()
-	map_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_panel.set_anchor(SIDE_LEFT, 1.0)
-	map_panel.set_anchor(SIDE_RIGHT, 1.0)
-	map_panel.offset_left = -266.0
-	map_panel.offset_right = -14.0
-	map_panel.offset_top = 14.0
-	map_panel.offset_bottom = 266.0
-	map_panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09, 0.85), 14, UiKit.COLOR_BORDER, 2, 6, 6))
-	_minimap = RaceMiniMap.new()
-	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_minimap.custom_minimum_size = Vector2(238.0, 238.0)
-	map_panel.add_child(_minimap)
-	_hud_root.add_child(map_panel)
-	_minimap.set_track(spline)
 
 
 func _build_lights_panel() -> void:
@@ -1823,6 +1829,7 @@ func _start_red_flag() -> void:
 	if _red_flag_active:
 		return
 	_red_flag_active = true
+	AudioManager.set_engine_paused(true)
 	if _card_selection_open:
 		_card_overlay.close()
 		_card_selection_open = false
@@ -1851,6 +1858,7 @@ func _on_red_flag_restart(selected_compound: int) -> void:
 	_race_control.on_red_flag_restart(cars)
 	_flag_banner.visible = false
 	_red_flag_active = false
+	AudioManager.set_engine_paused(false)
 	get_tree().paused = false
 	_restart_lights = true
 	_lights_panel.visible = true
@@ -2145,6 +2153,7 @@ func _update_hud(dt: float) -> void:
 	_lap_timer_label.text = UiKit.format_race_time(player.current_lap_time if race_state == RaceState.RACING else 0.0)
 	_telemetry.update_from_car(player)
 	_update_skills_panel()
+	_update_cockpit_and_audio(dt)
 
 	_tower_timer -= dt
 	if _tower_timer <= 0.0:
@@ -2164,9 +2173,37 @@ func _update_hud(dt: float) -> void:
 				"radius": 6.0 if car.is_player else 3.6,
 				"player": car.is_player,
 			})
+		var sc_ratio: float = -1.0
 		if _safety_car != null and _safety_car.is_active:
-			markers.push_front({"point": spline.world_to_map_point(_safety_car.global_position), "color": Color(1.0, 0.6, 0.05), "radius": 5.0, "player": false})
-		_minimap.set_markers(markers)
+			sc_ratio = spline.get_ratio_at(_safety_car.get_distance())
+		var yellow: int = -1
+		if _race_control != null and _race_control.current_flag == GameConstants.FlagState.YELLOW:
+			yellow = _race_control.yellow_sector
+		_race_hud.update_minimap(markers, sc_ratio, yellow)
+
+
+## Aşama 14: kokpit vites / LED, motor sesi, temas sesi ve yakınlık radarı.
+func _update_cockpit_and_audio(dt: float) -> void:
+	if _race_hud == null:
+		return
+	var speed_kmh: float = player.current_speed * 3.6
+	var in_limiter: bool = player.is_in_pit()
+	var gear_rpm: Vector2 = _race_hud.update_cockpit(dt, speed_kmh, in_limiter, speed_kmh < 1.0)
+	AudioManager.update_engine_audio(speed_kmh, player.is_braking, player.is_overtake_mode, player.is_on_kerb, in_limiter, int(gear_rpm.x), gear_rpm.y)
+	_contact_sound_cooldown = maxf(_contact_sound_cooldown - dt, 0.0)
+	if player.is_in_contact and not _was_in_contact and _contact_sound_cooldown <= 0.0:
+		AudioManager.play_contact_thud()
+		_contact_sound_cooldown = 0.6
+	_was_in_contact = player.is_in_contact
+	if race_state == RaceState.RACING:
+		var proximity: Vector2i = RaceHUD.compute_proximity(player, cars, spline)
+		_race_hud.set_proximity_warnings(proximity.x > 0, proximity.y > 0)
+	else:
+		_race_hud.set_proximity_warnings(false, false)
+
+
+func _exit_tree() -> void:
+	AudioManager.stop_engine_audio()
 
 
 func _refresh_tower() -> void:
