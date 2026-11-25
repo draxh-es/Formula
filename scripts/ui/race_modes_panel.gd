@@ -20,6 +20,7 @@ var _top_row: HBoxContainer
 var _chapter_buttons: Array[Button] = []
 var _stages_row: HBoxContainer
 var _stage_detail: PanelContainer
+var _season_panel: GPSeasonPanel
 
 
 func _ready() -> void:
@@ -30,9 +31,15 @@ func _ready() -> void:
 	_build_ui()
 	EventBus.state_changed.connect(_queue_refresh)
 	_refresh_all()
+	# Aşama 13: yarış sonucundaki "Sezon Ekranına Dön" doğrudan sezon görünümünü açar.
+	if GameState.requested_race_modes_view == "season":
+		GameState.requested_race_modes_view = ""
+		_open_season.call_deferred()
 
 
 func _get_minimum_size() -> Vector2:
+	if _season_panel != null:
+		return _season_panel.get_combined_minimum_size()
 	if _root == null:
 		return Vector2.ZERO
 	return _root.get_combined_minimum_size()
@@ -129,7 +136,7 @@ func _rebuild_top() -> void:
 	var gp_card: PanelContainer = _make_card(UiKit.COLOR_ACCENT)
 	var gv: VBoxContainer = gp_card.get_child(0) as VBoxContainer
 	gv.add_child(UiKit.make_label("GERÇEK GP MÜCADELESİ", 16, UiKit.COLOR_TEXT, true))
-	gv.add_child(UiKit.make_label("40–60 Tur • 22 Araç • 5 Turda Bir Kart • 4x–6x Yüksek Gelir", 12, UiKit.COLOR_TEXT_DIM))
+	gv.add_child(UiKit.make_label("40–60 Tur • 22 Araç • Yumuşak/Orta/Sert Lastik Stratejisi & Pit Stop AKTİF • 5 Turda Bir Kart • 4x–6x Yüksek Gelir", 12, UiKit.COLOR_TEXT_DIM))
 	_add_gp_extras(gv)
 	var gp_filler: Control = Control.new()
 	gp_filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -146,9 +153,42 @@ func _rebuild_top() -> void:
 	_top_row.add_child(gp_card)
 
 
-## GP kartı ek bilgi/butonları (sonraki aşamalar genişletir).
+## GP kartı ek butonları (Aşama 13): tam sezon + kayıtlı GP'ye devam.
 func _add_gp_extras(parent: VBoxContainer) -> void:
-	parent.add_child(UiKit.make_label("Pit Stop, Lastik Stratejisi ve Bayraklar Aşama 12–13'te eklenecek.", 11, COLOR_WARN))
+	parent.add_child(UiKit.make_label("Kazalar • Sarı Bayrak • VSC • Güvenlik Aracı • Kırmızı Bayrak • ESC ile Kaydet & Devam Et", 11, COLOR_WARN))
+	GameState.ensure_gp_season_initialized()
+	var state: Dictionary = GameState.gp_season_state
+	var season_button: Button = UiKit.make_button("Tam F1 GP Sezonu (25 Yarış • Puan Durumu)  —  Sezon %d, Yarış %d/%d" % [
+		int(state.get("season_index", 1)), mini(int(state.get("round_index", 0)) + 1, 25), (state.get("calendar", []) as Array).size()], _open_season, true, 13, 38.0)
+	parent.add_child(season_button)
+	if GameState.has_saved_mid_race_gp():
+		var saved: Dictionary = GameState.get_saved_mid_race_gp()
+		parent.add_child(UiKit.make_button("Kaydedilmiş GP'ye Devam Et (Tur %d/%d • %s)" % [int(saved.get("lap", 1)), int(saved.get("total_laps", 1)), String(saved.get("track_name", ""))],
+			func() -> void: GameState.resume_saved_mid_race_gp(), false, 13, 36.0))
+
+
+# ==============================================================================
+# GP SEZONU GÖRÜNÜMÜ (Aşama 13)
+# ==============================================================================
+func _open_season() -> void:
+	if _season_panel != null:
+		return
+	_root.visible = false
+	_season_panel = GPSeasonPanel.new()
+	_season_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_season_panel.back_requested.connect(_close_season)
+	_season_panel.minimum_size_changed.connect(update_minimum_size)
+	add_child(_season_panel)
+	update_minimum_size()
+
+
+func _close_season() -> void:
+	if _season_panel != null:
+		_season_panel.queue_free()
+		_season_panel = null
+	_root.visible = true
+	update_minimum_size()
+	_queue_refresh()
 
 
 func _gp_config(track_id: String) -> Dictionary:

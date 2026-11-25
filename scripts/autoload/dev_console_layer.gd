@@ -18,6 +18,7 @@ var _access_edit: LineEdit
 var _cheat_panel: PanelContainer
 var _sections_row: HBoxContainer
 var _extra_sections: VBoxContainer
+var _extra_flag_row: GridContainer
 var _command_edit: LineEdit
 var _log_label: Label
 var _log: Array[String] = []
@@ -238,9 +239,6 @@ func _build_cheat_panel() -> PanelContainer:
 	return panel
 
 
-## Sonraki aşamalar (GP / yarış testleri) için kanca; Aşama 9'da boş.
-func _build_extra_sections() -> void:
-	pass
 
 
 func _add_section(title: String) -> VBoxContainer:
@@ -371,13 +369,78 @@ func _execute(command: String, arg: String) -> bool:
 	return _execute_extra(command, arg)
 
 
+## Aşama 12–13: aktif GP / yarış test bölümü (yalnızca bir yarış açıkken etkili).
+func _build_extra_sections() -> void:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09), 8, Color(0.2, 0.24, 0.3), 1, 10, 8))
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	panel.add_child(box)
+	box.add_child(UiKit.make_label("4. AKTİF GP / YARIŞ TESTİ (yarış ekranında çalışır)", 13, COLOR_DEV, true))
+	var row: GridContainer = _add_grid(box, 3)
+	_add_button(row, "Lastiği %18 Yap", func() -> void: _run("LASTIK 18"))
+	_add_button(row, "Hemen Pit Girişine Git", func() -> void: _run("PIT_TEST"))
+	_add_button(row, "+5 Tur İlerle", func() -> void: _run("TUR_ATLA 5"))
+	_extra_flag_row = _add_grid(box, 5)
+	_build_flag_buttons(_extra_flag_row)
+	_extra_sections.add_child(panel)
+
+
+## Aşama 13: 5 bayrak test düğmesi.
+func _build_flag_buttons(parent: GridContainer) -> void:
+	_add_button(parent, "Sarı Bayrak", func() -> void: _run("SARI"))
+	_add_button(parent, "VSC", func() -> void: _run("VSC"))
+	_add_button(parent, "Güvenlik Aracı", func() -> void: _run("SC"))
+	_add_button(parent, "Kırmızı Bayrak", func() -> void: _run("KIRMIZI"))
+	_add_button(parent, "Yeşil (Temizle)", func() -> void: _run("YESIL"))
+
+
+func _is_race_active() -> bool:
+	var scene: Node = get_tree().current_scene
+	return scene != null and scene is RaceManager
+
+
+func _send_race_command(command: String, payload: Dictionary, log_text: String) -> bool:
+	if not _is_race_active():
+		_log_line("Bu komut yalnızca aktif bir yarışta çalışır.")
+		return true
+	EventBus.dev_race_command_issued.emit(command, payload)
+	_log_line(log_text)
+	return true
+
+
 ## Sonraki aşamaların komutları için kanca.
-func _execute_extra(_command: String, _arg: String) -> bool:
+func _execute_extra(command: String, arg: String) -> bool:
+	match command:
+		"LASTIK":
+			var value: int = clampi(_parse_amount(arg, 18), 1, 100)
+			return _send_race_command("set_tire_health", {"value": float(value)}, "Oyuncu lastiği %%%d yapıldı (yalnızca GP)." % value)
+		"PIT_TEST":
+			return _send_race_command("force_pit_now", {}, "Araç pit girişinin ~65 m önüne taşındı, pit istendi (yalnızca GP).")
+		"TUR_ATLA":
+			var laps: int = clampi(_parse_amount(arg, 5), 1, 60)
+			return _send_race_command("advance_lap", {"laps": laps}, "Tüm araçlar +%d tur ilerletildi." % laps)
+	return _execute_extra_flags(command, arg)
+
+
+## Aşama 13 bayrak komutları.
+func _execute_extra_flags(command: String, _arg: String) -> bool:
+	match command:
+		"SARI":
+			return _send_race_command("trigger_yellow", {}, "Sarı bayrak tetiklendi (yalnızca GP).")
+		"VSC":
+			return _send_race_command("trigger_vsc", {}, "Sanal Güvenlik Aracı tetiklendi (yalnızca GP).")
+		"SC":
+			return _send_race_command("trigger_safety_car", {}, "Güvenlik Aracı tetiklendi (yalnızca GP).")
+		"KIRMIZI":
+			return _send_race_command("trigger_red_flag", {}, "Kırmızı bayrak tetiklendi — konsolu kapat (yalnızca GP).")
+		"YESIL":
+			return _send_race_command("clear_flag", {}, "Bayrak temizlendi (Yeşil).")
 	return false
 
 
 func _get_help_text() -> String:
-	return "Komutlar: PARA <n> • ELMAS <n> • VIP <0-3> • VERSTAPPEN • TUM_PILOTLAR • MAX_PARCA • KUTU <n> • KUPA <n> • GOREV_BITIR • GOREV_YENILE • ASAMA <1-30> • SIFIRLA"
+	return "Komutlar: PARA <n> • ELMAS <n> • VIP <0-3> • VERSTAPPEN • TUM_PILOTLAR • MAX_PARCA • KUTU <n> • KUPA <n> • GOREV_BITIR • GOREV_YENILE • ASAMA <1-30> • SIFIRLA • LASTIK <1-100> • PIT_TEST • TUR_ATLA <n> • SARI • VSC • SC • KIRMIZI • YESIL"
 
 
 func _parse_amount(arg: String, fallback: int) -> int:

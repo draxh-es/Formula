@@ -256,6 +256,75 @@ var _passive_notify_cooldown: float = 0.0
 ## Pilot özel pasifi tetiklendi ("late_braking", "overtake_boost", "start_launch", "clean_air").
 signal driver_passive_triggered(car: F1Car, passive_id: String)
 
+# ==============================================================================
+# GP LASTİK & PİT STOP (Aşama 12 — yalnızca Gerçek GP modunda etkin)
+# ==============================================================================
+## Pit durum makinesi. Pit penceresi start/finish çizgisini geçer: araç pit yolundayken de
+## distance_on_track / total_distance normal ilerler, tur sayımı _advance içinde kesintisizdir.
+enum PitState { ON_TRACK, ENTERING_PIT, IN_PIT_LANE, IN_PIT_BOX, EXITING_PIT }
+
+signal pit_entry_started(car: F1Car)
+signal pit_box_started(car: F1Car, duration: float, new_compound: int)
+signal pit_stop_completed(car: F1Car, new_compound: int, duration: float)
+signal pit_exit_completed(car: F1Car)
+
+const PIT_LANE_SPEED: float = 22.22            # 80 km/s
+const PIT_BLEND_DISTANCE: float = 60.0         # giriş / çıkış şeridi geçiş mesafesi (m)
+const PIT_BOX_DECEL: float = 14.0
+const PIT_EXIT_LATERAL: float = 0.65
+const KERB_WEAR_FACTOR: float = 1.25
+
+var tire_wear_enabled: bool = false
+var tire_compound: int = GameConstants.TireCompound.MEDIUM
+var tire_health: float = 100.0
+var tire_age_laps: int = 0
+var compounds_used: Array[int] = []
+var pit_stops_made: int = 0
+var pit_state: int = PitState.ON_TRACK
+var pit_requested: bool = false
+var next_pit_compound: int = GameConstants.TireCompound.HARD
+var pit_box_timer: float = 0.0
+var pit_box_duration: float = 2.6
+var pit_blend: float = 0.0
+var pit_box_distance: float = 0.0
+var pit_stopped_this_pass: bool = false
+## Son pit kutusu süresi (HUD "PİT TAMAMLANDI (2.41 sn)").
+var last_pit_duration: float = 0.0
+## Kullanılan hamur sırası (sonuç ekranı "M → H").
+var compound_history: Array[int] = []
+
+# ==============================================================================
+# BAYRAKLAR / KAZALAR (Aşama 13 — yalnızca Gerçek GP)
+# ==============================================================================
+signal car_retired(car: F1Car, reason: String)
+
+## Güvenlik Aracı konvoyu: hedef konuma göre en fazla bu kadar hızlanarak yetişir (m/s).
+const SC_CATCHUP_SPEED: float = 26.0
+const RETIRE_DECEL: float = 18.0
+
+var is_retired: bool = false
+var retire_reason: String = ""
+## Bayrak hız sınırı (efektif azami hızın oranı). 1.0 = sınırsız.
+var flag_speed_cap_mult: float = 1.0
+var overtaking_allowed: bool = true
+var drs_allowed: bool = true
+## Güvenlik Aracı arkasındaki hedef pist konumu (-1 = kapalı) ve Güvenlik Aracı hızı.
+var safety_car_target_dist: float = -1.0
+var safety_car_speed: float = 0.0
+## Kırmızı bayrak sonrası tamamlanan tur, en hızlı tur hesabına girmez.
+var _lap_time_invalid: bool = false
+
+var _vip_pit_bonus: float = 0.0
+var _pit_box_local: float = 0.0
+var _tire_base_life: float = 26.0
+var _tire_spec_top: float = 1.0
+var _tire_spec_corner: float = 1.0
+var _tire_spec_accel: float = 1.0
+var _tire_top_mult: float = 1.0
+var _tire_corner_mult: float = 1.0
+var _tire_accel_mult: float = 1.0
+var _tire_brake_mult: float = 1.0
+
 var visual: F1CarVisual = null
 var spline: TrackSpline = null
 var track_data: Dictionary = {}
@@ -398,6 +467,9 @@ func place_at(start_distance: float, start_lateral: float, speed: float) -> void
 	is_clean_air = true
 	is_close_following = false
 	_overtake_duration_total = OVERTAKE_DURATION
+	pit_state = PitState.ON_TRACK
+	pit_blend = 0.0
+	pit_requested = false
 	_overtake_boost_timer = 0.0
 	_corner_exit_timer = 0.0
 	_was_braking = false
@@ -564,7 +636,7 @@ func get_lateral_meters() -> float:
 ## Bu aracın, kendi statları ve aktif etkileriyle o anki azami hızı (m/sn).
 func get_effective_top_speed() -> float:
 	var top: float = float(_calibration.get("top_speed", BASE_TOP_SPEED_KMH / 3.6))
-	top *= _part_top_mult * _get_clean_air_mult() * pace_multiplier * get_modifier_multiplier("top_speed")
+	top *= _part_top_mult * _tire_top_mult * _get_clean_air_mult() * pace_multiplier * get_modifier_multiplier("top_speed")
 	var bonus: float = 0.0
 	if is_in_slipstream:
 		bonus += SLIP_TOP_BONUS * slipstream_intensity * _card_slip_mult * _part_slip_mult * _drv_slip_mult
@@ -625,22 +697,41 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 		_contact_timer -= dt
 	is_in_contact = _contact_timer > 0.0
 
-	# Direksiyon: oyuncu girişi veya AI komutu.
+	# Direksiyon: oyuncu girişi veya AI komutu (pit yolunda direksiyon kilitli).
 	var steer: float = 0.0
-	if is_player and not has_finished and input_enabled:
+	if is_out_of_play():
+		steer = 0.0
+	elif is_player and not has_finished and input_enabled:
 		steer = Input.get_axis("move_left", "move_right")
 	elif ai_driver != null:
 		steer = ai_driver.compute_steer_input(self, all_cars, spline, dt)
 	steer_input = clampf(steer, -1.0, 1.0)
-	_apply_steering(dt)
+	if is_retired:
+		# Yarış dışı araç pist kenarına çekilip durur.
+		lateral_velocity = 0.0
+		lateral_pos = move_toward(lateral_pos, 1.0 if lateral_pos >= 0.0 else -1.0, dt * 0.8)
+	elif is_in_pit():
+		lateral_velocity = 0.0
+	else:
+		_apply_steering(dt)
 
+	if tire_wear_enabled:
+		_refresh_tire_modifiers()
 	if race_started:
 		race_clock += dt
-		if _start_delay > 0.0:
+		var previous_distance: float = distance_on_track
+		if is_retired:
+			current_speed = maxf(current_speed - RETIRE_DECEL * dt, 0.0)
+			is_braking = current_speed > 0.0
+		elif _start_delay > 0.0:
 			_start_delay -= dt
+		elif pit_state != PitState.ON_TRACK:
+			_update_pit_speed(dt)
 		else:
 			_update_speed(dt)
 		_advance(dt)
+		if tire_wear_enabled:
+			_update_pit_state(previous_distance, dt)
 	else:
 		current_speed = 0.0
 		is_braking = false
@@ -664,12 +755,22 @@ func process_car_interactions(other_cars: Array[F1Car], delta: float) -> void:
 	var overtake_candidate: bool = false
 	var clean_air: bool = true
 	var close_following: bool = false
+	# Pit yolundaki veya yarış dışı araç ana pistteki araçlarla bloklama / koridor / temas yaşamaz.
+	if is_out_of_play():
+		_relative_order.clear()
+		is_clean_air = true
+		is_close_following = false
+		overtake_charge = 0.0
+		return
 
 	for other: F1Car in other_cars:
 		if other == self:
 			continue
-		var long_diff: float = spline.distance_delta(distance_on_track, other.distance_on_track)
 		var key: int = other.get_instance_id()
+		if other.is_out_of_play():
+			_relative_order.erase(key)
+			continue
+		var long_diff: float = spline.distance_delta(distance_on_track, other.distance_on_track)
 		# 22 araç optimizasyonu: uzaktaki araçları hemen atla.
 		if absf(long_diff) > INTERACTION_RANGE:
 			_relative_order.erase(key)
@@ -698,6 +799,11 @@ func process_car_interactions(other_cars: Array[F1Car], delta: float) -> void:
 						_passive_notify_cooldown = 0.0
 						_notify_driver_passive("overtake_boost")
 		_relative_order[key] = order_state
+
+		# Aşama 13: Sarı / VSC / Güvenlik Aracı altında sollama yasak — öndeki araç her şeritte bloklar.
+		if not overtaking_allowed and long_diff > 0.0 and long_diff <= BLOCK_MAX_GAP + 4.0 and current_speed >= other.current_speed:
+			is_blocked = true
+			_block_speed = minf(_block_speed, other.current_speed)
 
 		# 0) Temiz hava / yakın takip (aynı döngüde, ek maliyetsiz)
 		if long_diff > 0.0 and abs_lat < AIR_LANE_LATERAL:
@@ -748,7 +854,7 @@ func process_car_interactions(other_cars: Array[F1Car], delta: float) -> void:
 	# Otomatik Overtake modu şarjı (virajda değilken, bekleme süresi bittiyse).
 	if not is_overtake_mode and not has_finished:
 		var straight_enough: bool = spline.get_curvature_at(distance_on_track) < OVERTAKE_MAX_CURVATURE
-		if overtake_candidate and straight_enough and overtake_cooldown <= 0.0 and race_started:
+		if overtake_candidate and straight_enough and overtake_cooldown <= 0.0 and race_started and drs_allowed:
 			overtake_charge = minf(overtake_charge + delta / OVERTAKE_CHARGE_TIME * _card_charge_mult, 1.0)
 			if overtake_charge >= 1.0:
 				_activate_overtake_mode()
@@ -816,11 +922,24 @@ func _apply_steering(dt: float) -> void:
 func _update_speed(dt: float) -> void:
 	var top: float = get_effective_top_speed()
 	# Fren: pilot pasifi + Karbon Fren Diskleri kartı fren noktasını geciktirir.
-	var decel: float = BASE_BRAKE_DECEL * get_modifier_multiplier("braking") * (1.0 + _part_late_braking + _card_late_braking)
-	var corner_scale: float = minf(_part_corner_mult * _card_corner_mult * _get_clean_air_mult(), MAX_TOTAL_CORNER_MULT) * get_modifier_multiplier("cornering") * pace_multiplier * cornering_multiplier
+	var decel: float = BASE_BRAKE_DECEL * get_modifier_multiplier("braking") * (1.0 + _part_late_braking + _card_late_braking) * _tire_brake_mult
+	var corner_scale: float = minf(_part_corner_mult * _card_corner_mult * _get_clean_air_mult(), MAX_TOTAL_CORNER_MULT) * get_modifier_multiplier("cornering") * pace_multiplier * cornering_multiplier * _tire_corner_mult
 	var target: float = _compute_target_speed(top, corner_scale, decel)
 	if has_finished:
 		target *= FINISHED_PACE_FACTOR
+	# Pit planlandıysa gerçek F1 gibi pit giriş çizgisine 80 km/s ile varacak şekilde önceden fren.
+	if pit_requested and tire_wear_enabled:
+		var to_entry: float = spline.wrap_distance(spline.get_pit_entry_distance() - distance_on_track)
+		if to_entry < 600.0:
+			target = minf(target, sqrt(PIT_LANE_SPEED * PIT_LANE_SPEED + 2.0 * decel * 0.85 * to_entry))
+	# Aşama 13: bayrak hız sınırı (Sarı sektör 0.82x, VSC 0.64x, Güvenlik Aracı 0.52x).
+	if flag_speed_cap_mult < 0.999:
+		target = minf(target, top * flag_speed_cap_mult)
+	# Güvenlik Aracı konvoyu: hedef konuma göre yetiş / bekle (araçlar arası < 8 m).
+	if safety_car_target_dist >= 0.0:
+		var gap_error: float = spline.distance_delta(distance_on_track, safety_car_target_dist)
+		var convoy: float = safety_car_speed + clampf(gap_error * 0.7, -safety_car_speed * 0.7, SC_CATCHUP_SPEED)
+		target = minf(target, maxf(convoy, 0.0))
 
 	if current_speed > target + 0.05:
 		var corner_limited: bool = target < top - 0.5
@@ -837,7 +956,7 @@ func _update_speed(dt: float) -> void:
 			accel_bonus += SLIP_ACCEL_BONUS * slipstream_intensity * _card_slip_mult * _part_slip_mult * _drv_slip_mult
 		if is_overtake_mode:
 			accel_bonus += OVERTAKE_ACCEL_BONUS * _part_ers_power_mult
-		var launch: float = BASE_LAUNCH_ACCEL * _part_accel_mult * get_modifier_multiplier("acceleration") * (1.0 + accel_bonus) * _card_accel_mult * _get_driver_accel_mult()
+		var launch: float = BASE_LAUNCH_ACCEL * _part_accel_mult * get_modifier_multiplier("acceleration") * (1.0 + accel_bonus) * _card_accel_mult * _get_driver_accel_mult() * _tire_accel_mult
 		current_speed = minf(target, current_speed + _accel_at(current_speed, top, launch) * dt)
 
 	if is_on_kerb and current_speed > 0.0:
@@ -892,11 +1011,24 @@ func _advance(dt: float) -> void:
 	_record_timing()
 
 	var track_length: float = spline.get_total_length()
+	# GP lastik aşınması: yalnızca ana pistte, kat edilen mesafeye göre (bordürde ×1.25).
+	if tire_wear_enabled and pit_state == PitState.ON_TRACK and move > 0.0:
+		var wear: float = move / track_length * (100.0 / maxf(_tire_base_life, 1.0)) * get_tire_wear_multiplier()
+		if is_on_kerb:
+			wear *= KERB_WEAR_FACTOR
+		tire_health = maxf(tire_health - wear, 0.0)
+
 	while total_distance >= float(current_lap) * track_length:
+		if tire_wear_enabled:
+			tire_age_laps += 1
 		var overshoot: float = total_distance - float(current_lap) * track_length
 		var overshoot_time: float = overshoot / maxf(current_speed, 1.0)
 		var lap_time: float = maxf(current_lap_time - overshoot_time, 0.0)
 		last_lap_time = lap_time
+		if _lap_time_invalid:
+			_lap_time_invalid = false
+			lap_time = maxf(lap_time, best_lap_time * 1.5 if best_lap_time > 0.0 else lap_time + 60.0)
+			last_lap_time = lap_time
 		if best_lap_time <= 0.0 or lap_time < best_lap_time:
 			best_lap_time = lap_time
 		var completed: int = current_lap
@@ -921,12 +1053,380 @@ func _update_transform() -> void:
 		return
 	var forward: Vector3 = spline.get_forward_at(distance_on_track)
 	var world_position: Vector3 = spline.get_world_position(distance_on_track, lateral_pos, TrackSpline.CAR_TRACK_MARGIN)
+	if pit_blend > 0.0:
+		var lane: Vector3 = spline.get_pit_lane_position(distance_on_track)
+		lane.y = world_position.y
+		world_position = world_position.lerp(lane, clampf(pit_blend, 0.0, 1.0))
 	var heading: float = clampf(atan2(lateral_velocity, maxf(current_speed, 6.0)), -0.3, 0.3)
 	var orient: Basis = Basis(Vector3.UP, -heading) * Basis.looking_at(forward, Vector3.UP)
 	if is_inside_tree():
 		global_transform = Transform3D(orient, world_position)
 	else:
 		transform = Transform3D(orient, world_position)
+
+
+# ==============================================================================
+# GP LASTİK & PİT STOP (Aşama 12)
+# ==============================================================================
+## GP lastiklerini etkinleştirir. Pit kutusu, start çizgisinden ~15 m sonra ile pit çıkışından ~80 m
+## önce arasında grid sırasına göre 22 araca dağıtılır (pencere çok kısaysa pencerenin %35–70'i).
+func configure_gp_tires(enabled: bool, starting_compound: int, vip_pit_bonus: float = 0.0) -> void:
+	tire_wear_enabled = enabled
+	_vip_pit_bonus = vip_pit_bonus
+	_set_compound(starting_compound)
+	tire_health = 100.0
+	tire_age_laps = 0
+	compounds_used.clear()
+	compounds_used.append(tire_compound)
+	compound_history.clear()
+	compound_history.append(tire_compound)
+	pit_stops_made = 0
+	pit_state = PitState.ON_TRACK
+	pit_requested = false
+	pit_blend = 0.0
+	pit_stopped_this_pass = false
+	next_pit_compound = _default_next_compound()
+	if spline != null:
+		var length: float = spline.get_total_length()
+		var entry: float = spline.get_pit_entry_distance()
+		var window: float = spline.get_pit_window_length()
+		var lo: float = (length - entry) + 15.0
+		var hi: float = window - 80.0
+		if hi - lo < 40.0:
+			lo = window * 0.35
+			hi = window * 0.70
+		var slot: float = float(clampi(grid_position - 1, 0, 21)) / 21.0
+		_pit_box_local = lerpf(lo, hi, slot)
+		pit_box_distance = spline.wrap_distance(entry + _pit_box_local)
+	_refresh_tire_modifiers()
+
+
+func request_pit(target_compound: int) -> void:
+	if not tire_wear_enabled or has_finished:
+		return
+	next_pit_compound = clampi(target_compound, 0, 2)
+	pit_requested = true
+
+
+func cancel_pit_request() -> void:
+	if pit_state == PitState.ON_TRACK:
+		pit_requested = false
+
+
+func set_next_pit_compound(target_compound: int) -> void:
+	next_pit_compound = clampi(target_compound, 0, 2)
+
+
+## Geliştirici "+N tur" testi: geçen turlar kadar aşınma ve lastik yaşı uygular.
+func apply_simulated_laps(laps: int) -> void:
+	if not tire_wear_enabled or laps <= 0:
+		return
+	tire_health = maxf(tire_health - float(laps) * (100.0 / maxf(_tire_base_life, 1.0)) * get_tire_wear_multiplier(), 0.0)
+	tire_age_laps += laps
+	_refresh_tire_modifiers()
+
+
+## Simülasyon / Kırmızı Bayrak için anında lastik değişimi (pit yolu süresi olmadan).
+func simulate_instant_pit(compound: int, count_as_stop: bool = true) -> void:
+	_set_compound(compound)
+	tire_health = 100.0
+	tire_age_laps = 0
+	if count_as_stop:
+		pit_stops_made += 1
+	if not compounds_used.has(tire_compound):
+		compounds_used.append(tire_compound)
+	compound_history.append(tire_compound)
+	pit_requested = false
+	next_pit_compound = _default_next_compound()
+	_refresh_tire_modifiers()
+
+
+func is_in_pit() -> bool:
+	return pit_state != PitState.ON_TRACK
+
+
+func has_satisfied_two_compound_rule() -> bool:
+	return compounds_used.size() >= 2
+
+
+func get_tire_status() -> Dictionary:
+	return {"compound": tire_compound, "health": tire_health, "age": tire_age_laps, "stops": pit_stops_made,
+		"two_compound": has_satisfied_two_compound_rule(), "pit_state": pit_state}
+
+
+func _set_compound(compound: int) -> void:
+	tire_compound = clampi(compound, 0, 2)
+	var specs: Dictionary = TireStrategyManager.get_compound_specs(tire_compound)
+	_tire_base_life = float(specs["base_life_laps"])
+	_tire_spec_top = float(specs["top_speed_mult"])
+	_tire_spec_corner = float(specs["corner_grip_mult"])
+	_tire_spec_accel = float(specs["accel_mult"])
+	if visual != null and visual.has_method("set_tire_compound_color"):
+		visual.set_tire_compound_color(specs["color"])
+
+
+## Varsayılan sonraki hamur: mevcut hamurdan farklı (2 hamur kuralı için).
+func _default_next_compound() -> int:
+	match tire_compound:
+		GameConstants.TireCompound.SOFT:
+			return GameConstants.TireCompound.MEDIUM
+		GameConstants.TireCompound.MEDIUM:
+			return GameConstants.TireCompound.HARD
+	return GameConstants.TireCompound.MEDIUM
+
+
+func _refresh_tire_modifiers() -> void:
+	if not tire_wear_enabled:
+		_tire_top_mult = 1.0
+		_tire_corner_mult = 1.0
+		_tire_accel_mult = 1.0
+		_tire_brake_mult = 1.0
+		return
+	var wear: Dictionary = TireStrategyManager.get_wear_modifiers(tire_health)
+	_tire_top_mult = _tire_spec_top * float(wear["top_speed_mult"])
+	_tire_corner_mult = _tire_spec_corner * float(wear["corner_mult"])
+	_tire_accel_mult = _tire_spec_accel * float(wear["accel_mult"])
+	_tire_brake_mult = float(wear["brake_mult"])
+
+
+## Pit penceresi içindeki yerel konum (pit girişinden itibaren metre).
+func _pit_local(distance: float) -> float:
+	return spline.wrap_distance(distance - spline.get_pit_entry_distance())
+
+
+## Pit durum geçişleri (her karede _advance sonrası). Konum tabanlıdır; sarma (wrap) güvenlidir.
+func _update_pit_state(previous_distance: float, dt: float) -> void:
+	var window: float = spline.get_pit_window_length()
+	var local: float = _pit_local(distance_on_track)
+	match pit_state:
+		PitState.ON_TRACK:
+			if pit_requested and not has_finished:
+				var step: float = spline.wrap_distance(distance_on_track - previous_distance)
+				var to_entry: float = spline.wrap_distance(spline.get_pit_entry_distance() - previous_distance)
+				if to_entry > 0.0 and to_entry <= step and step < spline.get_total_length() * 0.5:
+					pit_state = PitState.ENTERING_PIT
+					pit_stopped_this_pass = false
+					is_overtake_mode = false
+					overtake_charge = 0.0
+					pit_entry_started.emit(self)
+		PitState.ENTERING_PIT:
+			pit_blend = clampf(local / PIT_BLEND_DISTANCE, 0.0, 1.0)
+			if local >= PIT_BLEND_DISTANCE:
+				pit_blend = 1.0
+				pit_state = PitState.IN_PIT_LANE
+		PitState.IN_PIT_LANE:
+			pit_blend = 1.0
+			if not pit_stopped_this_pass and local >= _pit_box_local - 0.3:
+				pit_state = PitState.IN_PIT_BOX
+				current_speed = 0.0
+				pit_box_duration = TireStrategyManager.calculate_pit_box_duration(_vip_pit_bonus, is_player)
+				pit_box_timer = pit_box_duration
+				pit_box_started.emit(self, pit_box_duration, next_pit_compound)
+			elif local >= window - PIT_BLEND_DISTANCE:
+				pit_state = PitState.EXITING_PIT
+				lateral_pos = PIT_EXIT_LATERAL
+				lateral_velocity = 0.0
+		PitState.IN_PIT_BOX:
+			current_speed = 0.0
+			pit_box_timer -= dt
+			if pit_box_timer <= 0.0:
+				_complete_pit_stop()
+		PitState.EXITING_PIT:
+			pit_blend = clampf((window - local) / PIT_BLEND_DISTANCE, 0.0, 1.0)
+			if local >= window:
+				_finish_pit_exit()
+	# Güvenlik: pencerenin dışına taşan araç piste döner (takılma olmaz).
+	if pit_state == PitState.IN_PIT_LANE and local > window + 5.0:
+		_finish_pit_exit()
+
+
+func _complete_pit_stop() -> void:
+	_set_compound(next_pit_compound)
+	tire_health = 100.0
+	tire_age_laps = 0
+	pit_stops_made += 1
+	if not compounds_used.has(tire_compound):
+		compounds_used.append(tire_compound)
+	pit_requested = false
+	pit_stopped_this_pass = true
+	last_pit_duration = pit_box_duration
+	compound_history.append(tire_compound)
+	pit_state = PitState.IN_PIT_LANE
+	next_pit_compound = _default_next_compound()
+	_refresh_tire_modifiers()
+	pit_stop_completed.emit(self, tire_compound, pit_box_duration)
+
+
+func _finish_pit_exit() -> void:
+	pit_state = PitState.ON_TRACK
+	pit_blend = 0.0
+	lateral_pos = PIT_EXIT_LATERAL
+	_relative_order.clear()
+	pit_exit_completed.emit(self)
+
+
+## Pit yolu hızı: 80 km/s limit; kutuya yaklaşırken fren zarfıyla durur.
+func _update_pit_speed(dt: float) -> void:
+	is_braking = false
+	if pit_state == PitState.IN_PIT_BOX:
+		current_speed = 0.0
+		return
+	var target: float = PIT_LANE_SPEED
+	if pit_state == PitState.IN_PIT_LANE and not pit_stopped_this_pass:
+		var to_box: float = maxf(_pit_box_local - _pit_local(distance_on_track), 0.0)
+		target = minf(target, sqrt(2.0 * PIT_BOX_DECEL * to_box) + 0.3)
+	if current_speed > target:
+		current_speed = maxf(target, current_speed - BASE_BRAKE_DECEL * 0.6 * dt)
+		is_braking = true
+	else:
+		current_speed = minf(target, current_speed + 9.0 * dt)
+
+
+## Aşama 13 yarış ortası kayıt için tüm konum / tur / hız / lastik / pit alanları (saf Dictionary).
+func get_gp_car_snapshot() -> Dictionary:
+	return {
+		"car_id": car_id, "grid_position": grid_position,
+		"total_distance": total_distance, "distance_on_track": distance_on_track, "current_lap": current_lap,
+		"lateral_pos": lateral_pos, "current_speed": current_speed, "race_clock": race_clock,
+		"current_lap_time": current_lap_time, "last_lap_time": last_lap_time, "best_lap_time": best_lap_time,
+		"overtakes_made": overtakes_made, "has_finished": has_finished, "finish_time": finish_time,
+		"tire_wear_enabled": tire_wear_enabled, "tire_compound": tire_compound, "tire_health": tire_health,
+		"tire_age_laps": tire_age_laps, "compounds_used": compounds_used.duplicate(), "pit_stops_made": pit_stops_made,
+		"pit_state": pit_state, "pit_requested": pit_requested, "next_pit_compound": next_pit_compound,
+		"pit_box_timer": pit_box_timer, "pit_box_duration": pit_box_duration, "pit_blend": pit_blend,
+		"pit_stopped_this_pass": pit_stopped_this_pass, "overtake_cooldown": overtake_cooldown,
+		"compound_history": compound_history.duplicate(), "is_retired": is_retired, "retire_reason": retire_reason,
+		"last_pit_duration": last_pit_duration,
+	}
+
+
+func apply_gp_car_snapshot(snap: Dictionary) -> void:
+	total_distance = float(snap.get("total_distance", total_distance))
+	distance_on_track = spline.wrap_distance(float(snap.get("distance_on_track", distance_on_track))) if spline != null else float(snap.get("distance_on_track", 0.0))
+	current_lap = int(snap.get("current_lap", current_lap))
+	lateral_pos = clampf(float(snap.get("lateral_pos", lateral_pos)), -1.0, 1.0)
+	current_speed = float(snap.get("current_speed", 0.0))
+	race_clock = float(snap.get("race_clock", race_clock))
+	current_lap_time = float(snap.get("current_lap_time", 0.0))
+	last_lap_time = float(snap.get("last_lap_time", 0.0))
+	best_lap_time = float(snap.get("best_lap_time", 0.0))
+	overtakes_made = int(snap.get("overtakes_made", 0))
+	has_finished = bool(snap.get("has_finished", false))
+	finish_time = float(snap.get("finish_time", 0.0))
+	tire_wear_enabled = bool(snap.get("tire_wear_enabled", tire_wear_enabled))
+	_set_compound(int(snap.get("tire_compound", tire_compound)))
+	tire_health = float(snap.get("tire_health", 100.0))
+	tire_age_laps = int(snap.get("tire_age_laps", 0))
+	compounds_used.clear()
+	for value: Variant in snap.get("compounds_used", [tire_compound]):
+		compounds_used.append(int(value))
+	pit_stops_made = int(snap.get("pit_stops_made", 0))
+	pit_state = int(snap.get("pit_state", PitState.ON_TRACK))
+	pit_requested = bool(snap.get("pit_requested", false))
+	next_pit_compound = int(snap.get("next_pit_compound", _default_next_compound()))
+	pit_box_timer = float(snap.get("pit_box_timer", 0.0))
+	pit_box_duration = float(snap.get("pit_box_duration", 2.6))
+	pit_blend = float(snap.get("pit_blend", 0.0))
+	pit_stopped_this_pass = bool(snap.get("pit_stopped_this_pass", false))
+	overtake_cooldown = float(snap.get("overtake_cooldown", 0.0))
+	compound_history.clear()
+	for value: Variant in snap.get("compound_history", compounds_used):
+		compound_history.append(int(value))
+	is_retired = bool(snap.get("is_retired", false))
+	retire_reason = String(snap.get("retire_reason", ""))
+	last_pit_duration = float(snap.get("last_pit_duration", 0.0))
+	if is_retired:
+		current_speed = 0.0
+	# Pit kutusundan devam: süreyi yeniden başlatmadan kalan süre korunur; pit yolu konumu yerel koordinattan gelir.
+	if pit_state == PitState.IN_PIT_BOX:
+		current_speed = 0.0
+	race_started = true
+	_relative_order.clear()
+	_timing = PackedFloat32Array()
+	_record_timing()
+	_refresh_tire_modifiers()
+	_update_transform()
+
+
+# ==============================================================================
+# BAYRAKLAR / KAZALAR (Aşama 13)
+# ==============================================================================
+## Pit yolunda veya yarış dışı: ana pist etkileşimlerine katılmaz.
+func is_out_of_play() -> bool:
+	return is_retired or pit_state != PitState.ON_TRACK
+
+
+## Aracı yarış dışı bırakır (DNF). Araç yavaşlayıp pist kenarında durur.
+func retire_car(reason: String) -> void:
+	if is_retired or has_finished:
+		return
+	is_retired = true
+	retire_reason = reason
+	is_overtake_mode = false
+	overtake_charge = 0.0
+	pit_requested = false
+	_relative_order.clear()
+	car_retired.emit(self, reason)
+
+
+## Bayrak kısıtlarını uygular (RaceControlManager her kare çağırır).
+func apply_flag_constraints(cap_mult: float, allow_overtake: bool, allow_drs: bool) -> void:
+	flag_speed_cap_mult = clampf(cap_mult, 0.2, 1.0)
+	overtaking_allowed = allow_overtake
+	drs_allowed = allow_drs
+	if not allow_drs and is_overtake_mode:
+		is_overtake_mode = false
+		overtake_timer = 0.0
+		overtake_charge = 0.0
+
+
+func set_safety_car_target(target_distance: float, sc_speed: float) -> void:
+	safety_car_target_dist = target_distance
+	safety_car_speed = sc_speed
+
+
+func clear_safety_car_target() -> void:
+	safety_car_target_dist = -1.0
+	safety_car_speed = 0.0
+
+
+## Kırmızı bayrak sonrası 2x2 grid'e diziliş. current_lap korunur; total_distance yeni konuma göre
+## (current_lap - 1) * L + konum olarak yeniden hesaplanır, böylece start çizgisi geçişi turu düzgün tamamlar.
+func prepare_red_flag_restart(grid_dist: float, grid_lat: float, new_compound: int) -> void:
+	var length: float = spline.get_total_length()
+	var wrapped: float = spline.wrap_distance(grid_dist)
+	var lap_base: float = float(current_lap - 1) * length
+	# Grid start çizgisinin hemen arkasındaysa (pistin sonu), bu tur o çizgide tamamlanır.
+	total_distance = lap_base + wrapped
+	if total_distance >= float(current_lap) * length:
+		total_distance = float(current_lap) * length - 0.5
+	distance_on_track = spline.wrap_distance(total_distance)
+	lateral_pos = clampf(grid_lat, -1.0, 1.0)
+	lateral_velocity = 0.0
+	current_speed = 0.0
+	is_overtake_mode = false
+	overtake_timer = 0.0
+	overtake_charge = 0.0
+	overtake_cooldown = 0.0
+	pit_state = PitState.ON_TRACK
+	pit_blend = 0.0
+	pit_requested = false
+	pit_stopped_this_pass = false
+	clear_safety_car_target()
+	flag_speed_cap_mult = 1.0
+	overtaking_allowed = true
+	drs_allowed = true
+	_lap_time_invalid = true
+	if tire_wear_enabled and new_compound >= 0:
+		# Kırmızı bayrakta ücretsiz lastik değişimi; 2 hamur kuralına sayılır, pit sayılmaz.
+		if new_compound != tire_compound or tire_health < 100.0:
+			simulate_instant_pit(new_compound, false)
+	_relative_order.clear()
+	var keep: int = maxi(int(floor((total_distance + TIMING_OFFSET) / TIMING_SPACING)), 0)
+	if _timing.size() > keep:
+		_timing.resize(keep)
+	_record_timing()
+	_update_transform()
 
 
 # ==============================================================================

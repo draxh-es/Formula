@@ -70,6 +70,8 @@ var pending_race_config: Dictionary = {}
 var owned_crates: Dictionary = {"part_standard": 1, "driver_standard": 1}
 ## Ana menü açılışında gidilecek sekme (ör. yarış sonu "shop"); kullanıldıktan sonra temizlenir.
 var requested_menu_tab: String = ""
+## Aşama 13: Yarış Modları ekranında açılacak alt görünüm ("season").
+var requested_race_modes_view: String = ""
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -1003,15 +1005,92 @@ func record_race_result(finish_position: int, overtakes: int) -> void:
 
 
 # ==============================================================================
-# GP KAYDET / DEVAM (Aşama 13'te doldurulacak)
+# GP SEZONU & YARIŞ ORTASI KAYIT (Aşama 13)
 # ==============================================================================
+## Sezon yoksa (veya eski boş şablonsa) 1. sezonu oluşturur.
+func ensure_gp_season_initialized() -> void:
+	if gp_season_state.is_empty() or not bool(gp_season_state.get("active", false)) or (gp_season_state.get("calendar", []) as Array).is_empty():
+		gp_season_state = GPSeasonManager.create_new_season(maxi(int(gp_season_state.get("season_index", 0)), 1), player_name, get_active_driver_data())
+		EventBus.gp_season_updated.emit()
+
+
+func make_gp_season_race_config() -> Dictionary:
+	ensure_gp_season_initialized()
+	var round_data: Dictionary = GPSeasonManager.get_current_round(gp_season_state)
+	return {"mode": "grand_prix", "race_type": "gp_season", "track_id": String(round_data.get("track_id", "random")),
+		"car_count": 22, "total_laps": -1, "season_round": int(gp_season_state.get("round_index", 0))}
+
+
+## Sezon yarışı sonucu. sorted_results: [{key, name, short_name, team, color, position, dnf}].
+func record_gp_season_result(round_index: int, sorted_results: Array, fastest_lap_key: String) -> Dictionary:
+	ensure_gp_season_initialized()
+	var calendar: Array = gp_season_state.get("calendar", [])
+	if round_index < 0 or round_index >= calendar.size() or bool((calendar[round_index] as Dictionary).get("completed", false)):
+		return {}
+	var summary: Dictionary = GPSeasonManager.record_round_result(gp_season_state, round_index, sorted_results, fastest_lap_key)
+	summary["championship_rank"] = GPSeasonManager.get_player_rank(gp_season_state)
+	EventBus.gp_season_updated.emit()
+	EventBus.state_changed.emit()
+	return summary
+
+
+func can_claim_gp_season_rewards() -> bool:
+	return GPSeasonManager.is_season_finished(gp_season_state) and not bool(gp_season_state.get("rewards_claimed", false))
+
+
+func claim_gp_season_rewards() -> Dictionary:
+	if not can_claim_gp_season_rewards():
+		return {}
+	var rewards: Dictionary = GPSeasonManager.get_season_championship_rewards(GPSeasonManager.get_player_rank(gp_season_state))
+	coins += int(rewards.get("coins", 0))
+	diamonds += int(rewards.get("diamonds", 0))
+	var crates: Dictionary = rewards.get("crates", {})
+	for crate_id: String in crates.keys():
+		if CrateManager.has_crate(crate_id):
+			owned_crates[crate_id] = get_owned_crate_count(crate_id) + int(crates[crate_id])
+	gp_season_state["rewards_claimed"] = true
+	EventBus.currencies_changed.emit(coins, diamonds)
+	EventBus.crates_updated.emit()
+	EventBus.gp_season_updated.emit()
+	EventBus.state_changed.emit()
+	return rewards
+
+
+func start_new_gp_season() -> void:
+	var next_index: int = int(gp_season_state.get("season_index", 0)) + 1
+	gp_season_state = GPSeasonManager.create_new_season(next_index, player_name, get_active_driver_data())
+	EventBus.gp_season_updated.emit()
+	EventBus.state_changed.emit()
+
+
+## Yarış ortası GP kaydı (saf Dictionary): config, araç snapshot'ları, yarış kontrol, kartlar, süreler.
+func save_mid_race_gp(snapshot: Dictionary) -> void:
+	saved_mid_race_gp = snapshot.duplicate(true)
+	EventBus.state_changed.emit()
+
+
+func get_saved_mid_race_gp() -> Dictionary:
+	return saved_mid_race_gp.duplicate(true)
+
+
 func has_saved_mid_race_gp() -> bool:
 	return not saved_mid_race_gp.is_empty()
 
 
 func clear_saved_mid_race_gp() -> void:
+	if saved_mid_race_gp.is_empty():
+		return
 	saved_mid_race_gp = {}
 	EventBus.state_changed.emit()
+
+
+## Kayıtlı GP'yi kaldığı yerden başlatır.
+func resume_saved_mid_race_gp() -> void:
+	if saved_mid_race_gp.is_empty():
+		return
+	var config: Dictionary = (saved_mid_race_gp.get("race_config", {}) as Dictionary).duplicate(true)
+	config["resume_mid_race"] = true
+	launch_race(config)
 
 
 # ==============================================================================

@@ -79,3 +79,11 @@ signal career_stage_completed(stage_number: int, is_first_clear: bool)
 ## Kısa yol: bildirim gönderir.
 func push_notification(message: String, color: Color = Color(0.93, 0.94, 0.96)) -> void:
 	notification_pushed.emit(message, color)
+
+# Aşama 13 — Yarış kontrol / GP sezonu
+## Bayrak değişti (GameConstants.FlagState) ve yayın mesajı.
+signal flag_state_changed(flag_state: int, message: String)
+## Bir araç yarış dışı kaldı (DNF).
+signal car_retired(driver_name: String, reason: String)
+## GP sezonu puan durumu / takvim değişti.
+signal gp_season_updated()

@@ -4,11 +4,11 @@
 15 numaralı aşamada ("Aşama N") geliştiriliyor; her aşama kullanıcının yapıştırdığı bir spec'tir.
 
 ## Durum (son güncelleme: 2026-11-25)
-- **Aşama 1–11 tamamlandı ve test edildi:** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
+- **Aşama 1–13 tamamlandı ve test edildi:** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
   6 parça + merge, 22 pilot (Max Verstappen #1), mağaza/sandık, VIP, F12 Geliştirici Paneli,
-  görevler, 30 aşamalı kariyer + 7 lig.
-- **Aşama 12 (GP lastik + pit stop) başladı:** yalnızca `scripts/gp/tire_strategy_manager.gd` yazıldı, henüz bağlı değil.
-- Kalanlar: 12 (lastik/pit), 13 (kaza/bayrak/Güvenlik Aracı/sezon/yarış ortası kayıt),
+  görevler, 30 aşamalı kariyer + 7 lig, GP lastik/pit stop (Aşama 12), kazalar/bayraklar/Güvenlik Aracı/
+  kırmızı bayrak, 25 yarışlık GP sezonu ve yarış ortası kaydet-devam et (Aşama 13).
+- Kalanlar:
   14 (prosedürel ses + HUD), 15 (JSON kayıt, ekran ayarları, `.exe` export).
 - **Git deposu** (`main` dalı, 2026-11-25'te Aşama 1–11 ile başlatıldı). Her aşama bitince test edilip
   tek commit olarak kaydedilir; mesaj biçimi: `Aşama N: <kısa özet>`. Uzak depo (GitHub) henüz yok.
@@ -48,6 +48,9 @@
 - Arayüz kontrolü: `--headless` olmadan çalıştırıp `get_viewport().get_texture().get_image().save_png(...)` ile
   ekran görüntüsü al ve incele.
 - Test sırasında profil sıfırlanabilir (`GameState.reset_to_defaults(false)`); kalıcı kayıt henüz yok (Aşama 15).
+- Yarış testlerinde test düğümüne `process_mode = PROCESS_MODE_ALWAYS` ver: kart seçimi / kırmızı bayrak ağacı duraklatır,
+  aksi halde test takılır. `Engine.time_scale = 1.5` + `--fixed-fps 30` ile 22 araçlı GP ~300 FPS çalışır.
+- HUD öğelerini her karede yeniden stillendirme (StyleBox kurmak çok pahalı) — yalnızca durum değişince güncelle.
 
 ## Yanıt biçimi (kullanıcının tercihi)
 - Spec'ler "tam dosyayı ver" der; dosyalar doğrudan projeye tam halleriyle yazılır, sohbete yapıştırılmaz —

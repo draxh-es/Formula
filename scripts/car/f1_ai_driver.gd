@@ -61,6 +61,9 @@ static func from_grid_entry(entry: Dictionary) -> F1AIDriver:
 
 ## -1.0 (tam sol) .. +1.0 (tam sağ) direksiyon komutu.
 func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline, delta: float) -> float:
+	# Pit yolundayken direksiyon yok; pit araçları trafik hesabına girmez.
+	if car.is_out_of_play():
+		return 0.0
 	var usable: float = car.get_usable_half_width()
 	var my_distance: float = car.distance_on_track
 	_tick_timers(delta)
@@ -75,7 +78,7 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 		var behind: F1Car = null
 		var behind_gap: float = INF
 		for other: F1Car in all_cars:
-			if other == car:
+			if other == car or other.is_out_of_play():
 				continue
 			var long_diff: float = spline.distance_delta(my_distance, other.distance_on_track)
 			if absf(long_diff) > OVERTAKE_SCAN_MAX + 4.0:
@@ -122,7 +125,7 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 
 		# 4) Yan yana güvenlik: üstüne kırma, güvenli boşluk bırak.
 		for other: F1Car in all_cars:
-			if other == car:
+			if other == car or other.is_out_of_play():
 				continue
 			var long_side: float = spline.distance_delta(my_distance, other.distance_on_track)
 			if absf(long_side) > SIDE_BY_SIDE_LONG:
@@ -195,7 +198,7 @@ func _choose_pass_side(car: F1Car, ahead: F1Car, all_cars: Array[F1Car], spline:
 		if next_turn != 0.0 and signf(side) == signf(next_turn):
 			score += 0.35   # virajın içinden geçmek avantajlı
 		for other: F1Car in all_cars:
-			if other == car or other == ahead:
+			if other == car or other == ahead or other.is_out_of_play():
 				continue
 			var long_diff: float = spline.distance_delta(car.distance_on_track, other.distance_on_track)
 			if long_diff < -7.0 or long_diff > 26.0:
@@ -208,3 +211,41 @@ func _choose_pass_side(car: F1Car, ahead: F1Car, all_cars: Array[F1Car], spline:
 	if best_score < -5.0:
 		return 0.0
 	return best_side
+
+
+# ==============================================================================
+# GP PİT STRATEJİSİ (Aşama 12)
+# ==============================================================================
+## {start_compound, stints: [{compound, until_lap}], stops} — TireStrategyManager.generate_ai_strategy.
+var gp_strategy: Dictionary = {}
+
+
+func set_gp_strategy(strategy: Dictionary) -> void:
+	gp_strategy = strategy.duplicate(true)
+
+
+## Planlı pit turu veya lastik < %21 (en az 3 tur kaldıysa) → pit isteği. Son 2 turda acil değilse pite girmez.
+## Sonraki hamur: plandaki stint; 2 hamur kuralı için henüz kullanılmamış bir hamur seçilir.
+## current_flag: Aşama 13 (VSC / Güvenlik Aracı fırsat pitleri) için ayrılmıştır.
+func evaluate_gp_pit_decision(car: F1Car, total_laps: int, current_flag: int = 0) -> void:
+	if not car.tire_wear_enabled or car.pit_state != F1Car.PitState.ON_TRACK or car.has_finished or car.pit_requested:
+		return
+	var laps_left: int = total_laps - car.current_lap + 1
+	if laps_left <= 2 and car.tire_health > 10.0:
+		return
+	var stints: Array = gp_strategy.get("stints", [])
+	var stint_index: int = mini(car.pit_stops_made, maxi(stints.size() - 1, 0))
+	var planned_lap: int = int((stints[stint_index] as Dictionary).get("until_lap", total_laps)) if not stints.is_empty() else total_laps
+	var planned: bool = car.pit_stops_made < stints.size() - 1 and car.current_lap >= planned_lap
+	var worn: bool = car.tire_health < 21.0 and laps_left >= 3
+	var two_rule: bool = not car.has_satisfied_two_compound_rule() and laps_left <= 6 and laps_left >= 3
+	var cheap_stop: bool = (current_flag == GameConstants.FlagState.VSC or current_flag == GameConstants.FlagState.SAFETY_CAR) \
+		and car.tire_health < 48.0 and laps_left >= 4
+	if not (planned or worn or two_rule or cheap_stop):
+		return
+	var next_compound: int = car.next_pit_compound
+	if stint_index + 1 < stints.size():
+		next_compound = int((stints[stint_index + 1] as Dictionary).get("compound", next_compound))
+	if not car.has_satisfied_two_compound_rule() and next_compound == car.tire_compound:
+		next_compound = GameConstants.TireCompound.HARD if car.tire_compound != GameConstants.TireCompound.HARD else GameConstants.TireCompound.MEDIUM
+	car.request_pit(next_compound)

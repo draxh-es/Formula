@@ -6,8 +6,8 @@ extends Node
 # GENEL
 # ==============================================================================
 const GAME_TITLE: String = "F1 AutoRace PC"
-const GAME_VERSION: String = "0.11.0"
-const CURRENT_PHASE: int = 11
+const GAME_VERSION: String = "0.13.0"
+const CURRENT_PHASE: int = 13
 const TOTAL_PHASES: int = 15
 
 ## Pist / tur ölçeği (Anayasa Madde 3)

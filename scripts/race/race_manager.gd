@@ -107,6 +107,43 @@ var completed_missions_this_race: Array[Dictionary] = []
 var _grid_options: Dictionary = {}
 var _career_stage_data: Dictionary = {}
 var _progression: Dictionary = {}
+# Aşama 12: GP lastik / pit arayüzü.
+var _gp_layer: CanvasLayer
+var _gp_overlay: GPPreRaceOverlay
+var _gp_box: PanelContainer
+var _tire_ring: PanelContainer
+var _tire_ring_label: Label
+var _tire_name_label: Label
+var _tire_health_bar: ProgressBar
+var _tire_health_fill: StyleBoxFlat
+var _tire_info_label: Label
+var _next_compound_buttons: Dictionary = {}
+var _pit_button: Button
+var _pit_plan_label: Label
+var _pit_strip: PanelContainer
+var _pit_strip_label: Label
+var _pit_strip_bar: ProgressBar
+var _pit_message_text: String = ""
+var _pit_message_until: float = 0.0
+# Aşama 13: yarış kontrol / bayraklar / kırmızı bayrak / kayıt / sezon.
+var _race_control: RaceControlManager
+var _safety_car: SafetyCar3D
+var _red_flag_layer: CanvasLayer
+var _red_flag_overlay: RedFlagOverlay
+var _red_flag_active: bool = false
+var _restart_lights: bool = false
+var _flag_banner: PanelContainer
+var _flag_banner_label: Label
+var _flag_banner_style: StyleBoxFlat
+var _flag_banner_until: float = 0.0
+var _race_control_label: Label
+var _resume_snapshot: Dictionary = {}
+var _resume_countdown: float = -1.0
+var _resume_label: Label
+var _season_summary: Dictionary = {}
+var _grid_entries: Array[Dictionary] = []
+var _pause_save_button: Button
+var _gp_box_signature: String = ""
 var _driver_passive_label: Label
 var _driver_passive_tween: Tween
 var _minimap: RaceMiniMap
@@ -154,13 +191,24 @@ func _ready() -> void:
 	_update_card_gate_visibility()
 	_update_standings()
 	_refresh_tower()
-	_begin_lights()
+	EventBus.dev_race_command_issued.connect(_on_dev_race_command)
+	# Aşama 13: yarış kontrol + güvenlik aracı (yalnızca GP).
+	if _is_gp:
+		_setup_race_control()
+	# Aşama 12: GP'de önce brifing + başlangıç lastiği seçimi, sonra 5 kırmızı ışık.
+	# Aşama 13: kayıtlı yarışa devam ediliyorsa brifing yok; 3 sn geri sayım.
+	if _is_gp and not _resume_snapshot.is_empty():
+		_apply_resume_snapshot()
+	elif _is_gp:
+		_open_gp_briefing()
+	else:
+		_begin_lights()
 	print("[Yarış] %s • %d araç • %d tur • mod: %s • kart kapısı: %d • yenileme: %d" % [
 		String(track_data.get("name", "")), cars.size(), total_laps, String(race_config.get("mode", "")), _gate_ratios.size(), remaining_rerolls])
 
 
 func _process(delta: float) -> void:
-	if spline == null or get_tree().paused:
+	if spline == null or get_tree().paused or _red_flag_active:
 		return
 	var dt: float = minf(delta, 0.05)
 
@@ -168,12 +216,27 @@ func _process(delta: float) -> void:
 		_update_lights(dt)
 	elif race_state == RaceState.RACING or race_state == RaceState.FINISHED:
 		race_time += dt
+	if _resume_countdown >= 0.0:
+		_update_resume_countdown(dt)
+
+	# Aşama 13: yarış kontrol (bayraklar / kazalar / güvenlik aracı).
+	if _race_control != null and race_state == RaceState.RACING and not _red_flag_active:
+		_handle_race_control_events(_race_control.update(dt, cars, player, total_laps, spline))
+		if _red_flag_active:
+			return
 
 	for car: F1Car in cars:
 		car.process_car_interactions(cars, dt)
 	for car: F1Car in cars:
 		car.physics_step(dt, cars)
 	camera.update_camera(dt)
+
+	# Aşama 12: AI pit kararları (yalnızca GP).
+	if _is_gp and race_state == RaceState.RACING:
+		for car: F1Car in cars:
+			if car.ai_driver != null and not car.is_player:
+				car.ai_driver.evaluate_gp_pit_decision(car, total_laps, _get_current_flag())
+		_update_gp_hud(dt)
 
 	_update_standings()
 	_update_hud(dt)
@@ -185,10 +248,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if _results_panel != null and _results_panel.visible:
 			return
-		# Kart seçimi açıkken duraklatma menüsü açılmaz.
-		if _card_selection_open:
+		# Kart seçimi veya GP brifingi açıkken duraklatma menüsü açılmaz.
+		if _card_selection_open or (_gp_overlay != null and _gp_overlay.visible):
 			return
 		_set_paused(not get_tree().paused)
+	elif event.is_action_pressed("pit_request") and _is_gp and race_state == RaceState.RACING and not get_tree().paused:
+		get_viewport().set_input_as_handled()
+		_toggle_player_pit()
 
 
 # ==============================================================================
@@ -196,6 +262,12 @@ func _unhandled_input(event: InputEvent) -> void:
 # ==============================================================================
 func _read_config() -> void:
 	var config: Dictionary = GameState.get_pending_race()
+	# Aşama 13: kayıtlı GP yarışına devam.
+	if bool(config.get("resume_mid_race", false)) and GameState.has_saved_mid_race_gp():
+		_resume_snapshot = GameState.get_saved_mid_race_gp()
+		config = (_resume_snapshot.get("race_config", config) as Dictionary).duplicate(true)
+		config["origin_track_id"] = String(_resume_snapshot.get("origin_track_id", config.get("track_id", "random")))
+	config.erase("resume_mid_race")
 	_original_config = config.duplicate(true)
 	var mode: String = String(config.get("mode", "normal"))
 	var mode_enum: int = GameConstants.RaceMode.GRAND_PRIX if mode == "grand_prix" else GameConstants.RaceMode.NORMAL
@@ -226,6 +298,7 @@ func _read_config() -> void:
 		"mode": mode,
 		"race_type": race_type,
 		"career_stage": int(config.get("career_stage", 0)),
+		"season_round": int(config.get("season_round", -1)),
 		"track_id": String(track_data.get("id", "")),
 		"car_count": car_count,
 		"total_laps": total_laps,
@@ -246,6 +319,11 @@ func _create_grid() -> void:
 	# Aşama 7: oyuncu aktif pilotun kimliği ve (ayar açıksa) takım renkleriyle; aynı pilot AI gridinde olmaz.
 	_driver_data = GameState.get_active_driver_data()
 	var grid: Array[Dictionary] = RaceGridData.build_grid(int(race_config["car_count"]), GameState.player_name, _driver_data, _grid_options)
+	if not _resume_snapshot.is_empty():
+		var decoded: Array[Dictionary] = _decode_grid(_resume_snapshot.get("grid", []))
+		if decoded.size() == grid.size():
+			grid = decoded
+	_grid_entries = grid
 	for entry: Dictionary in grid:
 		var car: F1Car = F1Car.new()
 		add_child(car)
@@ -259,9 +337,19 @@ func _create_grid() -> void:
 		var slot: Vector2 = TrackBuilder3D.get_grid_slot(car.grid_position)
 		car.set_grid_start(slot.x, slot.y)
 		car.lap_completed.connect(_on_car_lap_completed)
+		# Aşama 12: GP lastik/pit (yalnızca Gerçek GP). AI'a çeşitli strateji, oyuncuya brifingde seçilen hamur.
+		if _is_gp:
+			if is_player_entry:
+				car.configure_gp_tires(true, GameConstants.TireCompound.MEDIUM, float(GameState.get_vip_bonuses().get("pit_speed_bonus", 0.0)))
+			else:
+				var strategy: Dictionary = TireStrategyManager.generate_ai_strategy(total_laps, car.grid_position)
+				car.ai_driver.set_gp_strategy(strategy)
+				car.configure_gp_tires(true, int(strategy["start_compound"]), 0.0)
 		if is_player_entry:
 			player = car
 			car.set_card_manager(card_manager)
+			car.pit_entry_started.connect(func(_c: F1Car) -> void: _pit_message_until = 0.0)
+			car.pit_stop_completed.connect(_on_player_pit_completed)
 			car.overtake_completed.connect(_on_player_overtake)
 			car.overtake_mode_triggered.connect(_on_player_overtake_mode)
 			car.driver_passive_triggered.connect(_on_driver_passive_triggered)
@@ -293,12 +381,20 @@ func _update_lights(dt: float) -> void:
 func _lights_out() -> void:
 	_set_lights(0)
 	race_state = RaceState.RACING
-	race_time = 0.0
 	triggered_gates_this_lap.clear()
 	_prev_player_ratio = _get_player_ratio()
-	for car: F1Car in cars:
-		car.start_race()
-	UiKit.flash_message(_flash_box, "IŞIKLAR SÖNDÜ!", UiKit.COLOR_SUCCESS, 1.2)
+	if _restart_lights:
+		# Aşama 13: kırmızı bayrak sonrası yeniden start — yarış süresi, turlar ve kartlar korunur.
+		_restart_lights = false
+		for car: F1Car in cars:
+			if not car.is_retired:
+				car.race_started = true
+		UiKit.flash_message(_flash_box, "YENİDEN START!", UiKit.COLOR_SUCCESS, 1.2)
+	else:
+		race_time = 0.0
+		for car: F1Car in cars:
+			car.start_race()
+		UiKit.flash_message(_flash_box, "IŞIKLAR SÖNDÜ!", UiKit.COLOR_SUCCESS, 1.2)
 	var tween: Tween = _lights_panel.create_tween()
 	tween.tween_interval(1.2)
 	tween.tween_property(_lights_panel, "modulate:a", 0.0, 0.5)
@@ -438,6 +534,10 @@ func _on_player_finished() -> void:
 	if not rewards_claimed:
 		GameState.record_race_result(player_position, player.overtakes_made)
 	_claim_race_rewards(player_position)
+	# Aşama 13: yarış bitti — kayıtlı yarış ortası GP silinir; sezon yarışıysa puanlar işlenir.
+	if _is_gp:
+		GameState.clear_saved_mid_race_gp()
+		_record_season_round()
 	UiKit.flash_message(_flash_box, "YARIŞ BİTTİ  •  P%d" % player_position, UiKit.COLOR_PLAYER, 1.6)
 	race_finished.emit(_results)
 	var tween: Tween = create_tween()
@@ -463,14 +563,26 @@ func _compute_results() -> Array[Dictionary]:
 			average_speed = maxf(average_speed, 20.0)
 			time = race_time + remaining / average_speed
 			estimated = true
+		# Aşama 12: GP'de tek hamurla bitiren +20 sn ceza alır (2 hamur kuralı).
+		var penalty: float = 0.0
+		if _is_gp and car.tire_wear_enabled and not car.has_satisfied_two_compound_rule():
+			penalty = TireStrategyManager.TWO_COMPOUND_PENALTY_SEC
 		results.append({
 			"car": car,
-			"time": time,
+			"time": time + penalty,
+			"penalty": penalty,
 			"estimated": estimated,
 			"best_lap": car.best_lap_time,
 			"overtakes": car.overtakes_made,
+			"dnf": car.is_retired,
 		})
-	results.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+	# Aşama 13: DNF araçlar (yarış dışı) en sonda, kat ettikleri mesafeye göre sıralanır.
+	results.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if bool(a["dnf"]) != bool(b["dnf"]):
+			return bool(b["dnf"])
+		if bool(a["dnf"]):
+			return (a["car"] as F1Car).total_distance > (b["car"] as F1Car).total_distance
+		return float(a["time"]) < float(b["time"]))
 	for i: int in range(results.size()):
 		results[i]["position"] = i + 1
 	return results
@@ -608,6 +720,8 @@ func _update_standings() -> void:
 
 
 func _compare_standing(a: F1Car, b: F1Car) -> bool:
+	if a.is_retired != b.is_retired:
+		return b.is_retired
 	if a.has_finished and b.has_finished:
 		return a.finish_time < b.finish_time
 	if a.has_finished != b.has_finished:
@@ -623,6 +737,8 @@ func get_player_position() -> int:
 
 ## Liderle zaman farkı: "LİDER", "+0.4", "+1 TUR".
 func _gap_text(car: F1Car, index: int) -> String:
+	if car.is_retired:
+		return "DNF"
 	if index == 0:
 		return "LİDER"
 	if race_state == RaceState.SETUP or race_state == RaceState.LIGHTS:
@@ -727,6 +843,9 @@ func _build_hud() -> void:
 
 	_build_skills_panel()
 
+	# Aşama 12: GP lastik & pit strateji kutusu (sol alt) + pit durum şeridi (üst orta).
+	if _is_gp:
+		_build_gp_hud()
 	_flash_box = UiKit.make_flash_container()
 	_hud_root.add_child(_flash_box)
 
@@ -834,12 +953,17 @@ func _create_tower_row() -> PanelContainer:
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_label.clip_text = true
 	hbox.add_child(name_label)
+	# Aşama 12: GP lastik harfi [S]/[M]/[H] veya PİT etiketi.
+	var tire_label: Label = UiKit.make_label("", 11, UiKit.COLOR_TEXT_DIM, true)
+	tire_label.custom_minimum_size = Vector2(30.0 if _is_gp else 0.0, 0.0)
+	tire_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hbox.add_child(tire_label)
 	var gap_label: Label = UiKit.make_label("", 12, UiKit.COLOR_TEXT_DIM, true)
 	gap_label.custom_minimum_size = Vector2(66.0, 0.0)
 	gap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hbox.add_child(gap_label)
 	_tower_rows.append({
-		"row": row, "position": position_label, "strip": strip, "name": name_label, "gap": gap_label, "player_style": false,
+		"row": row, "position": position_label, "strip": strip, "name": name_label, "tire": tire_label, "gap": gap_label, "player_style": false,
 	})
 	return row
 
@@ -1031,6 +1155,9 @@ func _build_pause_panel() -> Control:
 	vbox.add_child(info)
 	vbox.add_child(UiKit.make_button("Devam Et", func() -> void: _set_paused(false), true, 15, 42.0))
 	vbox.add_child(UiKit.make_button("Yarışı Yeniden Başlat", _restart_race, false, 15, 42.0))
+	if _is_gp:
+		_pause_save_button = UiKit.make_button("Yarışı Kaydet ve Ana Menüye Dön", _save_and_exit_gp, false, 15, 42.0)
+		vbox.add_child(_pause_save_button)
 	vbox.add_child(UiKit.make_button("Ana Menüye Dön", _go_to_menu, false, 15, 42.0))
 	return overlay
 
@@ -1113,17 +1240,29 @@ func _show_results() -> void:
 			time_text = "+%.3f" % (float(result["time"]) - winner_time)
 		if bool(result["estimated"]):
 			time_text += " (tah.)"
+		if bool(result.get("dnf", false)):
+			time_text = "DNF • %s" % car.retire_reason
+		elif float(result.get("penalty", 0.0)) > 0.0:
+			time_text += " (+20.0 sn Tek Hamur Cezası)"
 		var color: Color = UiKit.COLOR_TEXT
 		if position_number <= 3:
 			color = PODIUM_COLORS[position_number - 1]
 		table.add_child(_make_result_row("%d" % position_number, "%s  %s" % [car.short_name, car.driver_name], car.team_name,
 			time_text, UiKit.format_lap_time(float(result["best_lap"])), color, car.team_color, car == player, false))
 
+	if _is_gp:
+		vbox.add_child(_build_gp_strategy_summary())
+		if not _season_summary.is_empty():
+			vbox.add_child(_build_season_result_line())
 	vbox.add_child(_build_card_summary(collected))
 
 	var buttons: HBoxContainer = HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_theme_constant_override("separation", 10)
+	if not _season_summary.is_empty():
+		var season_button: Button = UiKit.make_button("Sezon Ekranına Dön", _go_to_season, true, 15, 42.0)
+		season_button.custom_minimum_size.x = 210.0
+		buttons.add_child(season_button)
 	if bool(_progression.get("career_passed", false)) and int(_progression.get("next_stage", 0)) <= CareerDatabase.TOTAL_STAGES:
 		var next_button: Button = UiKit.make_button("Sonraki Aşama (Aşama %d)" % int(_progression["next_stage"]), _start_next_stage, true, 15, 42.0)
 		next_button.custom_minimum_size.x = 230.0
@@ -1293,6 +1432,625 @@ func _upper_tr(text: String) -> String:
 	return text.replace("i", "İ").replace("ı", "I").to_upper()
 
 
+# ==============================================================================
+# GP LASTİK & PİT STOP (Aşama 12)
+# ==============================================================================
+## Aşama 13 bayrak sistemi bunu genişletir; Aşama 12'de her zaman Yeşil.
+func _get_current_flag() -> int:
+	return _race_control.current_flag if _race_control != null else GameConstants.FlagState.GREEN
+
+
+func _open_gp_briefing() -> void:
+	race_state = RaceState.SETUP
+	_gp_layer = CanvasLayer.new()
+	_gp_layer.layer = 12
+	add_child(_gp_layer)
+	_gp_overlay = GPPreRaceOverlay.new()
+	_gp_layer.add_child(_gp_overlay)
+	_gp_overlay.strategy_confirmed.connect(_on_gp_strategy_confirmed)
+	_gp_overlay.setup_briefing(track_data, total_laps, player.grid_position, _driver_data, float(GameState.get_vip_bonuses().get("pit_speed_bonus", 0.0)))
+
+
+func _on_gp_strategy_confirmed(starting_compound: int) -> void:
+	player.configure_gp_tires(true, starting_compound, float(GameState.get_vip_bonuses().get("pit_speed_bonus", 0.0)))
+	_refresh_gp_box()
+	_begin_lights()
+
+
+func _toggle_player_pit() -> void:
+	if player == null or player.is_in_pit() or player.has_finished:
+		return
+	if player.pit_requested:
+		player.cancel_pit_request()
+	else:
+		player.request_pit(player.next_pit_compound)
+	_refresh_gp_box()
+
+
+func _on_next_compound_pressed(compound: int) -> void:
+	player.set_next_pit_compound(compound)
+	_refresh_gp_box()
+
+
+func _on_player_pit_completed(_car: F1Car, new_compound: int, duration: float) -> void:
+	_pit_message_text = "PİT TAMAMLANDI (%.2f sn) • YENİ LASTİK: %s" % [duration, _upper_tr(TireStrategyManager.get_compound_name(new_compound))]
+	_pit_message_until = race_time + 3.0
+	_refresh_gp_box()
+
+
+func _build_gp_hud() -> void:
+	_gp_box = PanelContainer.new()
+	_gp_box.set_anchor(SIDE_TOP, 1.0)
+	_gp_box.set_anchor(SIDE_BOTTOM, 1.0)
+	_gp_box.offset_left = 14.0
+	_gp_box.offset_right = 344.0
+	_gp_box.offset_top = -210.0
+	_gp_box.offset_bottom = -44.0
+	_gp_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_gp_box.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09, 0.88), 10, UiKit.COLOR_BORDER, 1, 10, 8))
+	_hud_root.add_child(_gp_box)
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 5)
+	_gp_box.add_child(vbox)
+
+	var top: HBoxContainer = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	_tire_ring = PanelContainer.new()
+	_tire_ring.custom_minimum_size = Vector2(44.0, 44.0)
+	_tire_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tire_ring_label = UiKit.make_label("M", 20, Color.WHITE, true)
+	_tire_ring_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tire_ring_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_tire_ring.add_child(_tire_ring_label)
+	top.add_child(_tire_ring)
+	var info: VBoxContainer = VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 2)
+	_tire_name_label = UiKit.make_label("", 14, UiKit.COLOR_TEXT, true)
+	info.add_child(_tire_name_label)
+	_tire_health_fill = UiKit.make_style(UiKit.COLOR_SUCCESS, 3, UiKit.COLOR_TRANSPARENT, 0, 0, 0)
+	_tire_health_bar = ProgressBar.new()
+	_tire_health_bar.max_value = 100.0
+	_tire_health_bar.show_percentage = false
+	_tire_health_bar.custom_minimum_size = Vector2(0.0, 9.0)
+	_tire_health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tire_health_bar.add_theme_stylebox_override("background", UiKit.make_style(Color(0.0, 0.0, 0.0, 0.55), 3, UiKit.COLOR_TRANSPARENT, 0, 0, 0))
+	_tire_health_bar.add_theme_stylebox_override("fill", _tire_health_fill)
+	info.add_child(_tire_health_bar)
+	_tire_info_label = UiKit.make_label("", 11, UiKit.COLOR_TEXT_DIM, true)
+	info.add_child(_tire_info_label)
+	top.add_child(info)
+	vbox.add_child(top)
+
+	vbox.add_child(UiKit.make_label("SONRAKİ PİT LASTİĞİ", 10, UiKit.COLOR_TEXT_DIM, true))
+	var choices: HBoxContainer = HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 4)
+	for compound: int in [GameConstants.TireCompound.SOFT, GameConstants.TireCompound.MEDIUM, GameConstants.TireCompound.HARD]:
+		var button: Button = UiKit.make_button("[%s] %s" % [TireStrategyManager.get_compound_short(compound), TireStrategyManager.get_compound_name(compound)], _on_next_compound_pressed.bind(compound), false, 11, 26.0)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choices.add_child(button)
+		_next_compound_buttons[compound] = button
+	vbox.add_child(choices)
+	_pit_button = UiKit.make_button("PİT İSTE [P]", _toggle_player_pit, true, 13, 32.0)
+	vbox.add_child(_pit_button)
+	_pit_plan_label = UiKit.make_label("", 11, Color(1.0, 0.6, 0.15), true)
+	_pit_plan_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_pit_plan_label)
+
+	_pit_strip = PanelContainer.new()
+	_pit_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pit_strip.set_anchor(SIDE_LEFT, 0.5)
+	_pit_strip.set_anchor(SIDE_RIGHT, 0.5)
+	_pit_strip.offset_left = -260.0
+	_pit_strip.offset_right = 260.0
+	_pit_strip.offset_top = 96.0
+	_pit_strip.offset_bottom = 132.0
+	_pit_strip.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09, 0.92), 8, Color(1.0, 0.6, 0.15), 1, 14, 5))
+	var strip_box: VBoxContainer = VBoxContainer.new()
+	strip_box.add_theme_constant_override("separation", 3)
+	_pit_strip.add_child(strip_box)
+	_pit_strip_label = UiKit.make_label("", 14, Color(1.0, 0.65, 0.2), true)
+	_pit_strip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	strip_box.add_child(_pit_strip_label)
+	_pit_strip_bar = ProgressBar.new()
+	_pit_strip_bar.max_value = 1.0
+	_pit_strip_bar.show_percentage = false
+	_pit_strip_bar.custom_minimum_size = Vector2(0.0, 5.0)
+	_pit_strip_bar.add_theme_stylebox_override("background", UiKit.make_style(Color(0.0, 0.0, 0.0, 0.5), 2, UiKit.COLOR_TRANSPARENT, 0, 0, 0))
+	_pit_strip_bar.add_theme_stylebox_override("fill", UiKit.make_style(Color(1.0, 0.6, 0.15), 2, UiKit.COLOR_TRANSPARENT, 0, 0, 0))
+	strip_box.add_child(_pit_strip_bar)
+	_pit_strip.visible = false
+	_hud_root.add_child(_pit_strip)
+	_refresh_gp_box()
+
+
+func _refresh_gp_box() -> void:
+	if _gp_box == null or player == null:
+		return
+	# Yalnızca durum değişince yeniden boya (her karede stil kurmak pahalıdır).
+	var signature: String = "%d|%d|%s|%s" % [player.tire_compound, player.next_pit_compound, player.pit_requested, player.is_in_pit()]
+	if signature == _gp_box_signature:
+		return
+	_gp_box_signature = signature
+	var compound: int = player.tire_compound
+	var color: Color = TireStrategyManager.get_compound_color(compound)
+	var ring_style: StyleBoxFlat = UiKit.make_style(Color(0.05, 0.05, 0.07), 22, color, 4, 0, 0)
+	_tire_ring.add_theme_stylebox_override("panel", ring_style)
+	_tire_ring_label.text = TireStrategyManager.get_compound_short(compound)
+	_tire_ring_label.add_theme_color_override("font_color", color)
+	_tire_ring_label.add_theme_color_override("font_outline_color", color)
+	_tire_name_label.text = "%s  •  %%%d" % [_upper_tr(TireStrategyManager.get_compound_name(compound)), roundi(player.tire_health)]
+	for key: Variant in _next_compound_buttons.keys():
+		var button: Button = _next_compound_buttons[key]
+		var c: int = int(key)
+		var active: bool = c == player.next_pit_compound
+		var cc: Color = TireStrategyManager.get_compound_color(c)
+		button.add_theme_stylebox_override("normal", UiKit.make_style(Color(cc.r, cc.g, cc.b, 0.35) if active else UiKit.COLOR_PANEL_LIGHT, 5, cc if active else UiKit.COLOR_BORDER, 2 if active else 1, 6, 2))
+		button.add_theme_color_override("font_color", Color.WHITE if active else cc)
+	if player.is_in_pit():
+		_pit_button.text = "PİT YOLUNDA"
+		_pit_button.disabled = true
+	else:
+		_pit_button.disabled = false
+		_pit_button.text = "PİT İPTAL [P]" if player.pit_requested else "PİT İSTE [P]"
+	_pit_plan_label.text = "BU TUR SONU PİT PLANLANDI • HEDEF: %s" % _upper_tr(TireStrategyManager.get_compound_name(player.next_pit_compound)) if player.pit_requested and not player.is_in_pit() else ""
+
+
+func _update_gp_hud(_dt: float) -> void:
+	_update_flag_banner()
+	if _gp_box == null or player == null:
+		return
+	var health: float = player.tire_health
+	_tire_health_bar.value = health
+	_tire_health_fill.bg_color = UiKit.COLOR_SUCCESS if health > 45.0 else (Color(1.0, 0.82, 0.15) if health > 20.0 else UiKit.COLOR_BRAKE)
+	_tire_name_label.text = "%s  •  %%%d" % [_upper_tr(TireStrategyManager.get_compound_name(player.tire_compound)), roundi(health)]
+	_tire_info_label.text = "Yaş: %d Tur  •  PİT: %d  •  2 Hamur Kuralı: %s" % [player.tire_age_laps, player.pit_stops_made, "✓" if player.has_satisfied_two_compound_rule() else "!"]
+	_refresh_gp_box()
+
+	var text: String = ""
+	var bar_ratio: float = -1.0
+	match player.pit_state:
+		F1Car.PitState.ENTERING_PIT, F1Car.PitState.IN_PIT_LANE, F1Car.PitState.EXITING_PIT:
+			text = "PİT ŞERİDİ HIZ LİMİTİ • 80 KM/H"
+		F1Car.PitState.IN_PIT_BOX:
+			text = "PİT STOP • %.2f sn • %s TAKILIYOR..." % [maxf(player.pit_box_timer, 0.0), _upper_tr(TireStrategyManager.get_compound_name(player.next_pit_compound))]
+			bar_ratio = 1.0 - player.pit_box_timer / maxf(player.pit_box_duration, 0.01)
+		_:
+			if race_time < _pit_message_until:
+				text = _pit_message_text
+			elif total_laps - player.current_lap + 1 <= 5 and not player.has_satisfied_two_compound_rule() and not player.has_finished:
+				text = "DİKKAT: F1 KURALI — EN AZ 2 FARKLI HAMUR KULLAN (+20 SN CEZA)!"
+	_pit_strip.visible = not text.is_empty()
+	_pit_strip_label.text = text
+	_pit_strip_bar.visible = bar_ratio >= 0.0
+	if bar_ratio >= 0.0:
+		_pit_strip_bar.value = clampf(bar_ratio, 0.0, 1.0)
+
+
+func _update_tower_tire(label: Label, car: F1Car) -> void:
+	var text: String = ""
+	var color: Color = UiKit.COLOR_TEXT_DIM
+	if car.is_retired:
+		text = "DNF"
+		color = UiKit.COLOR_BRAKE
+	elif _is_gp and car.tire_wear_enabled:
+		if car.is_in_pit():
+			text = "PİT"
+			color = Color(1.0, 0.6, 0.15)
+		else:
+			text = "[%s]" % TireStrategyManager.get_compound_short(car.tire_compound)
+			color = TireStrategyManager.get_compound_color(car.tire_compound)
+	# Oyuncu satırı sarı zeminli: okunabilir koyu renk.
+	if car == player and not car.is_retired:
+		color = UiKit.COLOR_PLAYER_TEXT
+	if label.text == text and label.get_meta("tire_color", Color.BLACK) == color:
+		return
+	label.set_meta("tire_color", color)
+	label.text = text
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", color)
+
+
+## Sonuç ekranı: GP STRATEJİ ÖZETİ.
+func _build_gp_strategy_summary() -> Control:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.08, 0.09, 0.12), 8, UiKit.COLOR_BORDER, 1, 12, 6))
+	var sequence: PackedStringArray = PackedStringArray()
+	for compound: int in player.compound_history:
+		sequence.append(TireStrategyManager.get_compound_short(compound))
+	var rule_text: String = "2 Hamur Kuralı ✓" if player.has_satisfied_two_compound_rule() else "Tek hamur: +20 sn ceza"
+	panel.add_child(UiKit.make_label("GP STRATEJİ ÖZETİ:  Pit: %d  •  Hamurlar: %s  •  Lastik Sağlığı: %%%d  •  %s" % [
+		player.pit_stops_made, " → ".join(sequence), roundi(player.tire_health), rule_text], 13, UiKit.COLOR_TEXT if player.has_satisfied_two_compound_rule() else UiKit.COLOR_BRAKE, true))
+	return panel
+
+
+## Geliştirici yarış komutları (EventBus.dev_race_command_issued).
+func _on_dev_race_command(command: String, payload: Dictionary) -> void:
+	match command:
+		"set_tire_health":
+			if player != null and player.tire_wear_enabled:
+				player.tire_health = clampf(float(payload.get("value", 18.0)), 0.0, 100.0)
+				UiKit.flash_message(_flash_box, "DEV: LASTİK %%%d" % roundi(player.tire_health), Color(1.0, 0.55, 0.15), 0.8)
+		"force_pit_now":
+			if _is_gp and player != null and not player.is_in_pit() and not player.has_finished:
+				var target: float = spline.wrap_distance(spline.get_pit_entry_distance() - 65.0)
+				var forward: float = spline.wrap_distance(target - player.distance_on_track)
+				player.total_distance += forward
+				player.distance_on_track = target
+				player.current_speed = minf(player.current_speed, 40.0)
+				player.request_pit(player.next_pit_compound)
+				_prev_player_ratio = _get_player_ratio()
+				UiKit.flash_message(_flash_box, "DEV: PİT GİRİŞİNE TAŞINDI", Color(1.0, 0.55, 0.15), 0.8)
+		"advance_lap":
+			_dev_advance_laps(int(payload.get("laps", 5)))
+	_on_dev_race_command_extra(command, payload)
+
+
+
+func _dev_advance_laps(requested: int) -> void:
+	if player == null or race_state != RaceState.RACING:
+		return
+	var laps: int = mini(maxi(requested, 1), total_laps - player.current_lap)
+	if laps <= 0:
+		return
+	var length: float = spline.get_total_length()
+	var lap_estimate: float = player.last_lap_time if player.last_lap_time > 0.0 else float(track_data.get("target_lap_time_sec", 75.0))
+	for car: F1Car in cars:
+		if car.has_finished:
+			continue
+		car.total_distance += length * float(laps)
+		car.current_lap += laps
+		car.race_clock += lap_estimate * float(laps)
+		car.apply_simulated_laps(laps)
+		if not car.is_player and car.tire_wear_enabled and car.ai_driver != null:
+			var stints: Array = car.ai_driver.gp_strategy.get("stints", [])
+			if car.tire_health < 21.0 or (car.pit_stops_made < stints.size() - 1 and car.current_lap >= int((stints[mini(car.pit_stops_made, stints.size() - 1)] as Dictionary).get("until_lap", 999))):
+				var next_index: int = mini(car.pit_stops_made + 1, maxi(stints.size() - 1, 0))
+				var next_compound: int = int((stints[next_index] as Dictionary).get("compound", 2)) if not stints.is_empty() else 2
+				car.simulate_instant_pit(next_compound)
+	race_time += lap_estimate * float(laps)
+	triggered_gates_this_lap.clear()
+	_update_card_gate_visibility()
+	UiKit.flash_message(_flash_box, "DEV: +%d TUR  •  TUR %d/%d" % [laps, player.current_lap, total_laps], Color(1.0, 0.55, 0.15), 1.0)
+
+
+# ==============================================================================
+# YARIŞ KONTROL / BAYRAKLAR / KIRMIZI BAYRAK / KAYIT / SEZON (Aşama 13)
+# ==============================================================================
+func _setup_race_control() -> void:
+	_race_control = RaceControlManager.new()
+	_safety_car = SafetyCar3D.new()
+	_safety_car.name = "SafetyCar"
+	add_child(_safety_car)
+	_race_control.safety_car = _safety_car
+	_build_flag_banner()
+	_red_flag_layer = CanvasLayer.new()
+	_red_flag_layer.layer = 13
+	add_child(_red_flag_layer)
+	_red_flag_overlay = RedFlagOverlay.new()
+	_red_flag_layer.add_child(_red_flag_overlay)
+	_red_flag_overlay.restart_confirmed.connect(_on_red_flag_restart)
+
+
+func _build_flag_banner() -> void:
+	_flag_banner = PanelContainer.new()
+	_flag_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flag_banner.set_anchor(SIDE_LEFT, 0.5)
+	_flag_banner.set_anchor(SIDE_RIGHT, 0.5)
+	_flag_banner.offset_left = -330.0
+	_flag_banner.offset_right = 330.0
+	_flag_banner.offset_top = 16.0
+	_flag_banner.offset_bottom = 84.0
+	_flag_banner_style = UiKit.make_style(Color(0.05, 0.05, 0.07, 0.94), 8, Color(1.0, 0.85, 0.1), 3, 14, 6)
+	_flag_banner.add_theme_stylebox_override("panel", _flag_banner_style)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	_flag_banner.add_child(box)
+	_flag_banner_label = UiKit.make_label("", 16, Color(1.0, 0.85, 0.1), true)
+	_flag_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_flag_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_flag_banner_label)
+	_race_control_label = UiKit.make_label("", 12, UiKit.COLOR_TEXT_DIM, true)
+	_race_control_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_race_control_label)
+	_flag_banner.visible = false
+	_hud_root.add_child(_flag_banner)
+	_resume_label = UiKit.make_label("", 64, UiKit.COLOR_PLAYER, true)
+	_resume_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_resume_label.offset_left = -300.0
+	_resume_label.offset_right = 300.0
+	_resume_label.offset_top = -120.0
+	_resume_label.offset_bottom = -20.0
+	_resume_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_resume_label.visible = false
+	_hud_root.add_child(_resume_label)
+
+
+func _handle_race_control_events(events: Array[Dictionary]) -> void:
+	for event: Dictionary in events:
+		match String(event.get("type", "")):
+			"flag":
+				var flag: int = int(event["flag"])
+				_show_flag_banner(flag, String(event["message"]))
+				EventBus.flag_state_changed.emit(flag, String(event["message"]))
+			"retire":
+				var car: F1Car = event["car"]
+				EventBus.car_retired.emit(car.driver_name, String(event["reason"]))
+				# Yarış dışı araç birkaç saniye sonra pistten kaldırılır (görsel).
+				var tween: Tween = create_tween()
+				tween.tween_interval(5.0)
+				tween.tween_callback(func() -> void:
+					if is_instance_valid(car) and car.is_retired:
+						car.visible = false)
+			"incident":
+				_race_control_label.text = "YARIŞ KONTROL: %s" % String(event["message"])
+			"red_flag":
+				_start_red_flag()
+
+
+func _show_flag_banner(flag: int, message: String) -> void:
+	if _flag_banner == null:
+		return
+	var color: Color = _race_control.get_flag_color(flag)
+	_flag_banner_style.border_color = color
+	_flag_banner_label.text = message
+	_flag_banner_label.add_theme_color_override("font_color", color)
+	_flag_banner_label.add_theme_color_override("font_outline_color", color)
+	_flag_banner.visible = true
+	_flag_banner_until = race_time + 4.0
+	if flag != GameConstants.FlagState.GREEN:
+		UiKit.flash_message(_flash_box, _upper_tr(_race_control.get_flag_name(flag)), color, 1.0)
+
+
+func _update_flag_banner() -> void:
+	if _flag_banner == null or _race_control == null:
+		return
+	if race_state == RaceState.LIGHTS:
+		_flag_banner.visible = false
+		return
+	var flag: int = _race_control.current_flag
+	if flag == GameConstants.FlagState.YELLOW or flag == GameConstants.FlagState.VSC:
+		_flag_banner.visible = true
+		var base: String = _flag_banner_label.text.get_slice("  (", 0)
+		_flag_banner_label.text = "%s  (%d sn)" % [base, ceili(maxf(_race_control.flag_timer, 0.0))]
+	elif flag == GameConstants.FlagState.SAFETY_CAR:
+		_flag_banner.visible = true
+	elif race_time > _flag_banner_until:
+		_flag_banner.visible = false
+
+
+func _start_red_flag() -> void:
+	if _red_flag_active:
+		return
+	_red_flag_active = true
+	if _card_selection_open:
+		_card_overlay.close()
+		_card_selection_open = false
+	get_tree().paused = true
+	var compounds: Array[int] = player.compounds_used.duplicate()
+	_red_flag_overlay.open_red_flag(_race_control.last_incident_text, get_player_position(), mini(player.current_lap, total_laps), total_laps,
+		player.tire_compound, player.tire_health, compounds)
+
+
+## 2x2 grid: mevcut sıralama korunur, turlar / kartlar / pit sayıları korunur; ücretsiz lastik değişimi.
+func _on_red_flag_restart(selected_compound: int) -> void:
+	_update_standings()
+	var index: int = 0
+	for car: F1Car in standings:
+		if car.is_retired:
+			car.visible = false
+			car.race_started = false
+			continue
+		if car.has_finished:
+			continue
+		index += 1
+		var slot: Vector2 = TrackBuilder3D.get_grid_slot(index)
+		var compound: int = selected_compound if car == player else _ai_red_flag_compound(car)
+		car.prepare_red_flag_restart(slot.x, slot.y, compound)
+		car.race_started = false
+	_race_control.on_red_flag_restart(cars)
+	_flag_banner.visible = false
+	_red_flag_active = false
+	get_tree().paused = false
+	_restart_lights = true
+	_lights_panel.visible = true
+	_lights_panel.modulate.a = 1.0
+	_begin_lights()
+	_refresh_gp_box()
+	UiKit.flash_message(_flash_box, "KIRMIZI BAYRAK SONRASI YENİDEN START", Color(0.95, 0.15, 0.1), 1.4)
+
+
+func _ai_red_flag_compound(car: F1Car) -> int:
+	if car.has_satisfied_two_compound_rule():
+		return car.tire_compound
+	var stints: Array = car.ai_driver.gp_strategy.get("stints", []) if car.ai_driver != null else []
+	if car.pit_stops_made + 1 < stints.size():
+		return int((stints[car.pit_stops_made + 1] as Dictionary).get("compound", GameConstants.TireCompound.HARD))
+	return GameConstants.TireCompound.HARD if car.tire_compound != GameConstants.TireCompound.HARD else GameConstants.TireCompound.MEDIUM
+
+
+func _save_and_exit_gp() -> void:
+	if not _is_gp or race_state != RaceState.RACING or _red_flag_active or player.has_finished:
+		UiKit.flash_message(_flash_box, "YARIŞ ŞU AN KAYDEDİLEMEZ", UiKit.COLOR_BRAKE, 1.0)
+		return
+	GameState.save_mid_race_gp(_build_mid_race_snapshot())
+	GameState.requested_menu_tab = "race_modes"
+	_go_to_menu()
+
+
+func _build_mid_race_snapshot() -> Dictionary:
+	var car_snaps: Dictionary = {}
+	var strategies: Dictionary = {}
+	for car: F1Car in cars:
+		car_snaps[car.car_id] = car.get_gp_car_snapshot()
+		if car.ai_driver != null and not car.is_player:
+			strategies[car.car_id] = car.ai_driver.gp_strategy.duplicate(true)
+	var cards: Array = []
+	if card_manager != null:
+		for card: Dictionary in card_manager.get_collected_cards():
+			cards.append({"id": String(card.get("id", "")), "rarity": int(card.get("rarity", 0))})
+	return {
+		"version": 1,
+		"race_config": race_config.duplicate(true),
+		"origin_track_id": String(_original_config.get("origin_track_id", _original_config.get("track_id", "random"))),
+		"track_name": String(track_data.get("name", "")),
+		"lap": mini(player.current_lap, total_laps),
+		"total_laps": total_laps,
+		"race_time": race_time,
+		"fastest_lap": _fastest_lap,
+		"fastest_lap_car_id": _fastest_lap_car.car_id if _fastest_lap_car != null else "",
+		"grid": _encode_grid(_grid_entries),
+		"cars": car_snaps,
+		"ai_strategies": strategies,
+		"race_control": _race_control.get_snapshot() if _race_control != null else {},
+		"cards": cards,
+		"remaining_rerolls": remaining_rerolls,
+		"saved_at": Time.get_datetime_string_from_system(false, true),
+	}
+
+
+## Grid girişlerini JSON uyumlu yapar (Color → "#rrggbbaa").
+func _encode_grid(grid: Array[Dictionary]) -> Array:
+	var result: Array = []
+	for entry: Dictionary in grid:
+		var copy: Dictionary = {}
+		for key: Variant in entry.keys():
+			var value: Variant = entry[key]
+			copy[key] = ("#" + (value as Color).to_html(true)) if value is Color else value
+		result.append(copy)
+	return result
+
+
+func _decode_grid(data: Variant) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not (data is Array):
+		return result
+	for item: Variant in data:
+		if not (item is Dictionary):
+			continue
+		var entry: Dictionary = (item as Dictionary).duplicate(true)
+		for key: Variant in entry.keys():
+			if String(key).ends_with("_color") and entry[key] is String:
+				entry[key] = Color.html(String(entry[key]))
+		entry["grid_position"] = int(entry.get("grid_position", result.size() + 1))
+		entry["is_player"] = bool(entry.get("is_player", false))
+		result.append(entry)
+	return result
+
+
+func _apply_resume_snapshot() -> void:
+	var car_snaps: Dictionary = _resume_snapshot.get("cars", {})
+	var strategies: Dictionary = _resume_snapshot.get("ai_strategies", {})
+	for car: F1Car in cars:
+		if car_snaps.has(car.car_id):
+			car.apply_gp_car_snapshot(car_snaps[car.car_id])
+		if strategies.has(car.car_id) and car.ai_driver != null:
+			car.ai_driver.set_gp_strategy(strategies[car.car_id])
+		car.set_meta("resume_speed", car.current_speed)
+		car.race_started = false
+		if car.is_retired:
+			car.visible = false
+	race_time = float(_resume_snapshot.get("race_time", 0.0))
+	_fastest_lap = float(_resume_snapshot.get("fastest_lap", 0.0))
+	var fastest_id: String = String(_resume_snapshot.get("fastest_lap_car_id", ""))
+	for car: F1Car in cars:
+		if car.car_id == fastest_id:
+			_fastest_lap_car = car
+	if _race_control != null:
+		_race_control.apply_snapshot(_resume_snapshot.get("race_control", {}), spline)
+	for card_data: Variant in _resume_snapshot.get("cards", []):
+		var card: Dictionary = SkillCardDatabase.build_card(String((card_data as Dictionary).get("id", "")), int((card_data as Dictionary).get("rarity", 0)))
+		if not card.is_empty():
+			card_manager.apply_card(card, player)
+	remaining_rerolls = int(_resume_snapshot.get("remaining_rerolls", remaining_rerolls))
+	_refresh_card_badges()
+	_lights_panel.visible = false
+	race_state = RaceState.SETUP
+	_resume_countdown = 3.0
+	_resume_label.visible = true
+	_update_standings()
+	_refresh_tower()
+	_refresh_gp_box()
+	if _race_control != null and _race_control.current_flag != GameConstants.FlagState.GREEN:
+		_show_flag_banner(_race_control.current_flag, _upper_tr(_race_control.get_flag_name(_race_control.current_flag)) + " — YARIŞ KAYDEDİLDİĞİ YERDEN DEVAM EDİYOR")
+
+
+func _update_resume_countdown(dt: float) -> void:
+	_resume_countdown -= dt
+	if _resume_countdown > 0.0:
+		_resume_label.text = "DEVAM: %d" % ceili(_resume_countdown)
+		return
+	_resume_countdown = -1.0
+	_resume_label.visible = false
+	for car: F1Car in cars:
+		if car.is_retired:
+			continue
+		car.race_started = true
+		car.current_speed = float(car.get_meta("resume_speed", 0.0))
+	race_state = RaceState.RACING
+	triggered_gates_this_lap.clear()
+	_prev_player_ratio = _get_player_ratio()
+	_update_card_gate_visibility()
+	UiKit.flash_message(_flash_box, "YARIŞ DEVAM EDİYOR!", UiKit.COLOR_SUCCESS, 1.2)
+
+
+func _record_season_round() -> void:
+	if String(race_config.get("race_type", "")) != "gp_season":
+		return
+	var sorted_results: Array = []
+	for result: Dictionary in _results:
+		var car: F1Car = result["car"]
+		sorted_results.append({
+			"key": GPSeasonManager.PLAYER_KEY if car.is_player else car.car_id,
+			"name": car.driver_name, "short_name": car.short_name, "team": car.team_name, "color": car.team_color,
+			"position": int(result["position"]), "dnf": bool(result.get("dnf", false)),
+		})
+	var fastest_key: String = ""
+	if _fastest_lap_car != null:
+		fastest_key = GPSeasonManager.PLAYER_KEY if _fastest_lap_car.is_player else _fastest_lap_car.car_id
+	_season_summary = GameState.record_gp_season_result(int(race_config.get("season_round", -1)), sorted_results, fastest_key)
+
+
+func _build_season_result_line() -> Control:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.10, 0.08, 0.03), 8, UiKit.COLOR_PLAYER.darkened(0.2), 1, 12, 6))
+	var season_index: int = int(GameState.gp_season_state.get("season_index", 1))
+	var calendar_size: int = (GameState.gp_season_state.get("calendar", []) as Array).size()
+	var text: String = "SEZON %d • YARIŞ %d/%d:  +%d PUAN  •  Şampiyona Sırası: P%d" % [season_index, int(_season_summary.get("round", 0)), calendar_size,
+		int(_season_summary.get("player_points", 0)), int(_season_summary.get("championship_rank", 0))]
+	if bool(_season_summary.get("season_finished", false)):
+		text += "  •  SEZON TAMAMLANDI — Şampiyonluk ödülünü Sezon ekranından al!"
+	panel.add_child(UiKit.make_label(text, 14, UiKit.COLOR_PLAYER, true))
+	return panel
+
+
+func _go_to_season() -> void:
+	GameState.requested_menu_tab = "race_modes"
+	GameState.requested_race_modes_view = "season"
+	_go_to_menu()
+
+
+func _on_dev_race_command_extra(command: String, _payload: Dictionary) -> void:
+	var flag: int = -1
+	match command:
+		"trigger_yellow":
+			flag = GameConstants.FlagState.YELLOW
+		"trigger_vsc":
+			flag = GameConstants.FlagState.VSC
+		"trigger_safety_car":
+			flag = GameConstants.FlagState.SAFETY_CAR
+		"trigger_red_flag":
+			flag = GameConstants.FlagState.RED
+		"clear_flag":
+			flag = GameConstants.FlagState.GREEN
+		_:
+			return
+	if _race_control == null or race_state != RaceState.RACING:
+		UiKit.flash_message(_flash_box, "DEV: BAYRAKLAR YALNIZCA AKTİF GP'DE", UiKit.COLOR_BRAKE, 1.0)
+		return
+	_handle_race_control_events(_race_control.force_flag(flag, cars, player, spline))
+
+
 func _go_to_shop() -> void:
 	GameState.requested_menu_tab = "shop"
 	_go_to_menu()
@@ -1398,12 +2156,16 @@ func _update_hud(dt: float) -> void:
 		_minimap_timer = MINIMAP_UPDATE_INTERVAL
 		var markers: Array[Dictionary] = []
 		for car: F1Car in cars:
+			if car.is_retired:
+				continue
 			markers.append({
 				"point": spline.world_to_map_point(car.global_position),
 				"color": car.team_color,
 				"radius": 6.0 if car.is_player else 3.6,
 				"player": car.is_player,
 			})
+		if _safety_car != null and _safety_car.is_active:
+			markers.push_front({"point": spline.world_to_map_point(_safety_car.global_position), "color": Color(1.0, 0.6, 0.05), "radius": 5.0, "player": false})
 		_minimap.set_markers(markers)
 
 
@@ -1445,6 +2207,7 @@ func _refresh_tower() -> void:
 		var surname: String = car.driver_name.get_slice(" ", car.driver_name.get_slice_count(" ") - 1)
 		(row["name"] as Label).text = "%s  %s" % [car.short_name, surname]
 		(row["gap"] as Label).text = _gap_text(car, standing_index)
+		_update_tower_tire(row["tire"] as Label, car)
 		if bool(row["player_style"]) != is_player_row:
 			row["player_style"] = is_player_row
 			panel.add_theme_stylebox_override("panel", _style_row_player if is_player_row else _style_row_normal)
