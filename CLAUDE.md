@@ -4,13 +4,14 @@
 15 numaralı aşamada ("Aşama N") geliştiriliyor; her aşama kullanıcının yapıştırdığı bir spec'tir.
 
 ## Durum (son güncelleme: 2026-11-25)
-- **Aşama 1–14 tamamlandı ve test edildi:** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
+- **Aşama 1–15 tamamlandı ve test edildi (v1.0.0):** menü, 25 pist, sürüş, yarış, 16 yetenek kartı,
   6 parça + merge, 22 pilot (Max Verstappen #1), mağaza/sandık, VIP, F12 Geliştirici Paneli,
   görevler, 30 aşamalı kariyer + 7 lig, GP lastik/pit stop (Aşama 12), kazalar/bayraklar/Güvenlik Aracı/
   kırmızı bayrak, 25 yarışlık GP sezonu ve yarış ortası kaydet-devam et (Aşama 13), prosedürel ses
-  (AudioManager) + kokpit vites/LED, yakınlık radarı, gelişmiş mini harita (Aşama 14).
-- Kalanlar:
-  15 (JSON kayıt, ekran ayarları, `.exe` export).
+  (AudioManager) + kokpit vites/LED, yakınlık radarı, gelişmiş mini harita (Aşama 14), JSON kayıt (oto-kayıt,
+  yedekten kurtarma, pano yedeği), ekran/grafik ayarları, Oyundan Çık (Aşama 15).
+- Kalan: `.exe` export — Godot 4.7.2 export şablonları kurulu değil (Editor → Manage Export Templates →
+  Download and Install), sonra Project → Export → Windows Desktop → `build/F1AutoRacePC.exe` (`export_presets.cfg` hazır).
 - **Git deposu** (`main` dalı, 2026-11-25'te Aşama 1–11 ile başlatıldı). Her aşama bitince test edilip
   tek commit olarak kaydedilir; mesaj biçimi: `Aşama N: <kısa özet>`. Uzak depo (GitHub) henüz yok.
   `.godot/`, `build/`, `_tmp_test/` takip edilmez; `.gd.uid` dosyaları takip edilir.
@@ -31,8 +32,9 @@
 ## Mimari
 - Autoload'lar (`project.godot` sırası): `GameConstants`, `EventBus`, `TrackDatabase`, `AudioManager`, `GameState`, `DevConsole`.
 - Tüm oyuncu verisi `GameState`'te; değişiklikler yalnızca onun metotlarıyla yapılır ve `EventBus` sinyallerini yayar.
-  Kalıcı veriler saf `Dictionary`/`Array` (Aşama 15'te JSON'a yazılacak).
-- Klasörler: `scripts/autoload`, `car`, `race`, `track`, `cards`, `garage`, `drivers`, `economy`, `missions`,
+  Kalıcı veriler saf `Dictionary`/`Array`; `SaveManager` (scripts/core) JSON yazar, yüklemede `sanitize_*` + `restore_numbers`
+  tam sayıları ve int anahtarları geri kurar. Yeni kalıcı alan eklersen `export_save_dictionary` / `apply_save_dictionary`a da ekle.
+- Klasörler: `scripts/autoload`, `core`, `car`, `race`, `track`, `cards`, `garage`, `drivers`, `economy`, `missions`,
   `progression`, `gp`, `ui`.
 - Parça anahtarı `part_type` (eski `type` hâlâ okunur). Pilot kimlikleri `max_verstappen` biçiminde.
   AI araçları nötr (1.0) parça statlarıyla; lig/kariyer temposu `RaceGridData.build_grid(..., grid_options)` ile.
@@ -47,7 +49,8 @@
   bitince klasörü sil.
 - Arayüz kontrolü: `--headless` olmadan çalıştırıp `get_viewport().get_texture().get_image().save_png(...)` ile
   ekran görüntüsü al ve incele.
-- Test sırasında profil sıfırlanabilir (`GameState.reset_to_defaults(false)`); kalıcı kayıt henüz yok (Aşama 15).
+- Testlerde İLK satır `GameState.autosave_enabled = false` olmalı: kayıt `user://f1_autorace_save.json`
+  (`%APPDATA%Godotpp_userdataF1 AutoRace PC`) gerçek oyuncu kaydıdır, test onu ezmemeli. Sonra `reset_to_defaults(false)`.
 - Yarış testlerinde test düğümüne `process_mode = PROCESS_MODE_ALWAYS` ver: kart seçimi / kırmızı bayrak ağacı duraklatır,
   aksi halde test takılır. `Engine.time_scale = 1.5` + `--fixed-fps 30` ile 22 araçlı GP ~300 FPS çalışır.
 - HUD öğelerini her karede yeniden stillendirme (StyleBox kurmak çok pahalı) — yalnızca durum değişince güncelle.

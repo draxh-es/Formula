@@ -342,9 +342,13 @@ func _build_nav_panel() -> Control:
 	filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(filler)
 
-	vbox.add_child(_make_label("v%s  •  Aşama %d / %d" % [
-		GameConstants.GAME_VERSION, GameConstants.CURRENT_PHASE, GameConstants.TOTAL_PHASES
-	], 11, COLOR_TEXT_DIM))
+	# Aşama 15: çıkış düğmesi + sürüm / oto-kayıt alt bilgisi.
+	var quit_button: Button = UiKit.make_button("Oyundan Çık", _quit_game, false, 13, 36.0)
+	quit_button.add_theme_stylebox_override("normal", _make_style(Color(0.35, 0.06, 0.06), 6, Color(0.85, 0.15, 0.12), 1, 12, 4))
+	quit_button.add_theme_stylebox_override("hover", _make_style(Color(0.55, 0.08, 0.08), 6, Color(1.0, 0.3, 0.25), 1, 12, 4))
+	quit_button.add_theme_color_override("font_color", Color(1.0, 0.82, 0.8))
+	vbox.add_child(quit_button)
+	vbox.add_child(_make_label("F1 AutoRace PC v%s  •  Oto-Kayıt Aktif" % GameConstants.GAME_VERSION, 11, COLOR_TEXT_DIM))
 	vbox.add_child(_make_label("F12: Geliştirici Paneli", 11, COLOR_TEXT_DIM))
 
 	return panel
@@ -1389,3 +1393,9 @@ func _format_number(value: int) -> String:
 		if count % 3 == 0 and i > 0:
 			result = "." + result
 	return ("-" if value < 0 else "") + result
+
+
+## Aşama 15: kaydet ve oyundan çık.
+func _quit_game() -> void:
+	GameState.save_now()
+	get_tree().quit()

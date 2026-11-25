@@ -5,6 +5,7 @@ extends Control
 ##   • Kontrol rehberi
 ##   • Geliştirici modu (F1DEV kodu → F12 Hile Paneli)
 ##   • Ses (Aşama 14): sessiz + 4 kaydırıcı + test
+##   • Ekran & Grafik + Kayıt Yönetimi (Aşama 15)
 
 const COLOR_DEV: Color = Color(1.0, 0.55, 0.15)
 const COLOR_ACTIVE: Color = Color(0.25, 0.92, 0.5)
@@ -67,9 +68,160 @@ func _build_extra_sections() -> void:
 	_build_stage15_cards()
 
 
-## Aşama 15 kartları için kanca.
+## Aşama 15: ekran / grafik + kayıt yönetimi kartları.
 func _build_stage15_cards() -> void:
-	pass
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row.add_child(_build_display_card())
+	row.add_child(_build_save_card())
+	_root.add_child(row)
+
+
+# ==============================================================================
+# EKRAN & GRAFİK (Aşama 15)
+# ==============================================================================
+func _build_display_card() -> Control:
+	var panel: PanelContainer = _make_card()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vbox: VBoxContainer = panel.get_child(0) as VBoxContainer
+	vbox.add_child(UiKit.make_label("EKRAN & GRAFİK", 15, UiKit.COLOR_TEXT, true))
+	var settings: Dictionary = GameState.display_settings
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
+	vbox.add_child(grid)
+
+	var mode_items: Array[String] = []
+	mode_items.assign(DisplayManager.WINDOW_MODE_NAMES)
+	_add_option_row(grid, "Pencere Modu", mode_items, int(settings.get("window_mode", 0)), func(index: int) -> void: GameState.update_display_settings({"window_mode": index}))
+	var resolutions: Array[String] = []
+	resolutions.assign(DisplayManager.RESOLUTIONS)
+	_add_option_row(grid, "Çözünürlük", resolutions, maxi(resolutions.find(String(settings.get("resolution", "1280x720"))), 0),
+		func(index: int) -> void: GameState.update_display_settings({"resolution": DisplayManager.RESOLUTIONS[index]}))
+	var fps_items: Array[String] = []
+	for fps: int in DisplayManager.FPS_OPTIONS:
+		fps_items.append(DisplayManager.get_fps_label(fps))
+	_add_option_row(grid, "FPS Sınırı", fps_items, maxi(DisplayManager.FPS_OPTIONS.find(int(settings.get("max_fps", 120))), 0),
+		func(index: int) -> void: GameState.update_display_settings({"max_fps": DisplayManager.FPS_OPTIONS[index]}))
+	var quality_items: Array[String] = []
+	quality_items.assign(DisplayManager.QUALITY_NAMES)
+	_add_option_row(grid, "Grafik Kalitesi", quality_items, int(settings.get("quality", 1)), func(index: int) -> void: GameState.update_display_settings({"quality": index}))
+
+	var toggles: HBoxContainer = HBoxContainer.new()
+	toggles.add_theme_constant_override("separation", 16)
+	toggles.add_child(_make_toggle("Dikey Senkron (VSync)", bool(settings.get("vsync", true)), func(pressed: bool) -> void: GameState.update_display_settings({"vsync": pressed})))
+	toggles.add_child(_make_toggle("FPS Göster", bool(settings.get("show_fps", false)), func(pressed: bool) -> void: GameState.update_display_settings({"show_fps": pressed})))
+	vbox.add_child(toggles)
+	vbox.add_child(UiKit.make_label("Düşük: MSAA kapalı, %75 3B çözünürlük • Orta: MSAA 2x • Yüksek: MSAA 4x + FXAA, keskin gölgeler", 11, UiKit.COLOR_TEXT_DIM))
+	return panel
+
+
+func _add_option_row(grid: GridContainer, caption: String, items: Array[String], selected: int, on_selected: Callable) -> void:
+	var label: Label = UiKit.make_label(caption, 13, UiKit.COLOR_TEXT)
+	label.custom_minimum_size.x = 130.0
+	grid.add_child(label)
+	var option: OptionButton = OptionButton.new()
+	option.focus_mode = Control.FOCUS_NONE
+	option.custom_minimum_size = Vector2(220.0, 30.0)
+	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for item: String in items:
+		option.add_item(item)
+	option.select(clampi(selected, 0, items.size() - 1))
+	option.item_selected.connect(func(index: int) -> void:
+		AudioManager.play_ui_click()
+		on_selected.call(index))
+	grid.add_child(option)
+
+
+func _make_toggle(caption: String, pressed: bool, on_toggled: Callable) -> CheckButton:
+	var toggle: CheckButton = CheckButton.new()
+	toggle.text = caption
+	toggle.focus_mode = Control.FOCUS_NONE
+	toggle.button_pressed = pressed
+	toggle.toggled.connect(func(value: bool) -> void:
+		AudioManager.play_ui_click()
+		on_toggled.call(value))
+	return toggle
+
+
+# ==============================================================================
+# KAYIT YÖNETİMİ (Aşama 15)
+# ==============================================================================
+var _save_status_label: Label
+var _wipe_button: Button
+var _wipe_armed_until: int = 0
+
+
+func _build_save_card() -> Control:
+	var panel: PanelContainer = _make_card()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vbox: VBoxContainer = panel.get_child(0) as VBoxContainer
+	vbox.add_child(UiKit.make_label("KAYIT YÖNETİMİ", 15, UiKit.COLOR_TEXT, true))
+	var path_label: Label = UiKit.make_label("Oto-kayıt aktif • %s" % SaveManager.get_global_save_path(), 11, UiKit.COLOR_TEXT_DIM)
+	path_label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	path_label.custom_minimum_size.x = 200.0
+	vbox.add_child(path_label)
+	_save_status_label = UiKit.make_label(_save_status_text(), 12, COLOR_ACTIVE, true)
+	vbox.add_child(_save_status_label)
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	vbox.add_child(grid)
+	for entry: Array in [
+		["Şimdi Kaydet", _on_save_now],
+		["Kayıt Klasörünü Aç", func() -> void: OS.shell_open(SaveManager.get_global_save_folder())],
+		["Yedeği Panoya Kopyala", _on_copy_backup],
+		["Panodan Yedek Yükle", _on_paste_backup],
+	]:
+		var button: Button = UiKit.make_button(String(entry[0]), entry[1], false, 12, 32.0)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(button)
+	_wipe_button = UiKit.make_button("Tüm Kaydı Sıfırla", _on_wipe_pressed, false, 12, 34.0)
+	_wipe_button.add_theme_color_override("font_color", Color(1.0, 0.55, 0.5))
+	vbox.add_child(_wipe_button)
+	return panel
+
+
+func _save_status_text() -> String:
+	if GameState.last_saved_time_text.is_empty():
+		return "Henüz kaydedilmedi"
+	return "Son kayıt: %s" % GameState.last_saved_time_text
+
+
+func _on_save_now() -> void:
+	var ok: bool = GameState.save_now()
+	_save_status_label.text = _save_status_text() if ok else "Kayıt yazılamadı!"
+	EventBus.notification_pushed.emit("Oyun kaydedildi." if ok else "Kayıt yazılamadı!", COLOR_ACTIVE if ok else UiKit.COLOR_BRAKE)
+
+
+func _on_copy_backup() -> void:
+	DisplayServer.clipboard_set(GameState.export_save_json_string())
+	EventBus.notification_pushed.emit("Kayıt yedeği panoya kopyalandı (JSON).", COLOR_ACTIVE)
+
+
+func _on_paste_backup() -> void:
+	var ok: bool = GameState.import_save_json_string(DisplayServer.clipboard_get())
+	if not ok:
+		EventBus.notification_pushed.emit("Panodaki metin geçerli bir F1 AutoRace yedeği değil.", UiKit.COLOR_BRAKE)
+	_save_status_label.text = _save_status_text()
+
+
+## İki adımlı onay: ilk tıklama 5 sn için kilidi açar, ikinci tıklama siler.
+func _on_wipe_pressed() -> void:
+	var now: int = Time.get_ticks_msec()
+	if now < _wipe_armed_until:
+		_wipe_armed_until = 0
+		_wipe_button.text = "Tüm Kaydı Sıfırla"
+		GameState.wipe_save_and_reset()
+		_save_status_label.text = _save_status_text()
+		return
+	_wipe_armed_until = now + 5000
+	_wipe_button.text = "EMİN MİSİN? 5 sn içinde tekrar bas — GERİ ALINAMAZ"
+	get_tree().create_timer(5.0).timeout.connect(func() -> void:
+		if is_instance_valid(_wipe_button) and Time.get_ticks_msec() >= _wipe_armed_until:
+			_wipe_button.text = "Tüm Kaydı Sıfırla")
 
 
 # ==============================================================================

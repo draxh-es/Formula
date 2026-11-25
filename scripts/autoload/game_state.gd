@@ -5,6 +5,8 @@ extends Node
 const STARTING_COINS: int = 1500
 const STARTING_DIAMONDS: int = 50
 const DEFAULT_PLAYER_NAME: String = "Oyuncu"
+const GAME_VERSION: String = GameConstants.GAME_VERSION
+const SAVE_DEBOUNCE_SEC: float = 1.5
 
 # ------------------------------------------------------------------------------
 # Profil
@@ -75,6 +77,16 @@ var requested_menu_tab: String = ""
 ## Aşama 13: Yarış Modları ekranında açılacak alt görünüm ("season").
 var requested_race_modes_view: String = ""
 
+# ------------------------------------------------------------------------------
+# Aşama 15: kalıcı kayıt + ekran ayarları
+# ------------------------------------------------------------------------------
+var display_settings: Dictionary = DisplayManager.get_default_settings()
+var last_saved_time_text: String = ""
+## Testlerde false yapılır; gerçek kayıt dosyası değişmez.
+var autosave_enabled: bool = true
+var _save_timer: float = 0.0
+var _fps_label: Label
+
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -82,6 +94,14 @@ func _ready() -> void:
 	_rng.randomize()
 	_ensure_input_actions()
 	reset_to_defaults(false)
+	# Aşama 15: pencere kapatılınca önce kaydet; kayıtlı profili yükle; ayarları uygula.
+	get_tree().set_auto_accept_quit(false)
+	_build_fps_label()
+	load_game_from_disk()
+	ensure_missions_synced()
+	AudioManager.apply_audio_settings(audio_settings)
+	apply_display_settings.call_deferred()
+	EventBus.state_changed.connect(request_deferred_save)
 
 
 # ==============================================================================
@@ -219,6 +239,7 @@ const RACE_SCENE_PATH: String = "res://scenes/race_scene.tscn"
 ## Yarış ayarını kaydedip yarış sahnesine geçer (Yarış Modları, Ana Menü, sonuç ekranı kullanır).
 func launch_race(config: Dictionary) -> void:
 	set_pending_race(config)
+	save_now()
 	get_tree().paused = false
 	get_tree().change_scene_to_file(RACE_SCENE_PATH)
 
@@ -341,6 +362,7 @@ func update_audio_settings(changes: Dictionary) -> void:
 		elif ["master", "engine", "sfx", "ui"].has(String(key)):
 			audio_settings[String(key)] = clampf(float(changes[key]), 0.0, 1.0)
 	AudioManager.apply_audio_settings(audio_settings)
+	request_deferred_save()
 
 
 func get_active_driver_display_name() -> String:
@@ -1078,6 +1100,7 @@ func start_new_gp_season() -> void:
 ## Yarış ortası GP kaydı (saf Dictionary): config, araç snapshot'ları, yarış kontrol, kartlar, süreler.
 func save_mid_race_gp(snapshot: Dictionary) -> void:
 	saved_mid_race_gp = snapshot.duplicate(true)
+	save_now()
 	EventBus.state_changed.emit()
 
 
@@ -1333,6 +1356,240 @@ func _merge_internal(primary_uid: String, donor_uid: String) -> Dictionary:
 func _emit_currency_change() -> void:
 	EventBus.currencies_changed.emit(coins, diamonds)
 	EventBus.state_changed.emit()
+
+
+# ==============================================================================
+# KALICI KAYIT, EKRAN AYARLARI, ÇIKIŞ (Aşama 15)
+# ==============================================================================
+## Uygulama kapanırken (pencere X) kaydet ve çık.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_now()
+		get_tree().quit()
+
+
+func _process(delta: float) -> void:
+	if _save_timer > 0.0:
+		_save_timer -= delta
+		if _save_timer <= 0.0:
+			save_now()
+	if _fps_label != null and _fps_label.visible:
+		_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
+
+
+## Kritik işlemlerden sonra hemen diske yazar.
+func save_now() -> bool:
+	_save_timer = 0.0
+	if not autosave_enabled:
+		return false
+	var ok: bool = SaveManager.save_data(export_save_dictionary())
+	if ok:
+		last_saved_time_text = Time.get_time_string_from_system()
+	return ok
+
+
+## Sık değişen ilerleme (state_changed) için 1.5 sn gecikmeli tek kayıt.
+func request_deferred_save() -> void:
+	if autosave_enabled and _save_timer <= 0.0:
+		_save_timer = SAVE_DEBOUNCE_SEC
+
+
+func load_game_from_disk() -> bool:
+	var result: Dictionary = SaveManager.load_data()
+	var data: Dictionary = result.get("data", {})
+	if data.is_empty():
+		return false
+	apply_save_dictionary(data)
+	last_saved_time_text = String(result.get("saved_at", ""))
+	print("[Kayıt] Profil yüklendi (%s) — %s" % [String(result.get("source", "")), SaveManager.get_global_save_path()])
+	return true
+
+
+## Tüm kalıcı oyuncu verisi (saf Dictionary / Array).
+func export_save_dictionary() -> Dictionary:
+	var equipped: Dictionary = {}
+	for part_type: Variant in equipped_parts.keys():
+		equipped[str(part_type)] = (equipped_parts[part_type] as Dictionary).duplicate(true)
+	var inventory: Array = []
+	for part: Dictionary in part_inventory:
+		inventory.append(part.duplicate(true))
+	return {
+		"player_name": player_name,
+		"trophies": trophies,
+		"career_stage": career_stage,
+		"highest_career_stage_cleared": highest_career_stage_cleared,
+		"highest_league_reached": highest_league_reached,
+		"claimed_league_rewards": Array(claimed_league_rewards),
+		"last_track_id": last_track_id,
+		"vip_level": vip_level,
+		"dev_mode_unlocked": dev_mode_unlocked,
+		"vip_last_claim_date": vip_last_claim_date,
+		"coins": coins,
+		"diamonds": diamonds,
+		"equipped_parts": equipped,
+		"part_inventory": inventory,
+		"unlocked_drivers": Array(unlocked_drivers),
+		"driver_mastery_levels": driver_mastery_levels.duplicate(true),
+		"active_driver_id": active_driver_id,
+		"use_driver_livery": use_driver_livery,
+		"owned_crates": owned_crates.duplicate(true),
+		"missions": missions.duplicate(true),
+		"gp_season_state": gp_season_state.duplicate(true),
+		"saved_mid_race_gp": saved_mid_race_gp.duplicate(true),
+		"career_stats": career_stats.duplicate(true),
+		"audio_settings": audio_settings.duplicate(true),
+		"display_settings": display_settings.duplicate(true),
+	}
+
+
+## Kaydı uygular: önce varsayılanlar, sonra temizlenmiş alanlar. Bozuk alanlar varsayılanda kalır.
+func apply_save_dictionary(data: Dictionary) -> void:
+	reset_to_defaults(false)
+	player_name = SaveManager.sanitize_string(data.get("player_name", player_name), DEFAULT_PLAYER_NAME).substr(0, 24)
+	if player_name.strip_edges().is_empty():
+		player_name = DEFAULT_PLAYER_NAME
+	trophies = SaveManager.sanitize_int(data.get("trophies", 0), 0, 0)
+	highest_career_stage_cleared = SaveManager.sanitize_int(data.get("highest_career_stage_cleared", 0), 0, 0, CareerDatabase.TOTAL_STAGES)
+	career_stage = SaveManager.sanitize_int(data.get("career_stage", 1), 1, 1, CareerDatabase.TOTAL_STAGES)
+	highest_league_reached = SaveManager.sanitize_int(data.get("highest_league_reached", 0), 0, 0, GameConstants.LEAGUES.size() - 1)
+	claimed_league_rewards.assign(SaveManager.sanitize_int_array(data.get("claimed_league_rewards", [])))
+	last_track_id = SaveManager.sanitize_string(data.get("last_track_id", ""), "")
+	vip_level = SaveManager.sanitize_int(data.get("vip_level", 0), 0, 0, GameConstants.MAX_VIP_LEVEL)
+	dev_mode_unlocked = SaveManager.sanitize_bool(data.get("dev_mode_unlocked", false), false)
+	vip_last_claim_date = SaveManager.sanitize_string(data.get("vip_last_claim_date", ""), "")
+	coins = SaveManager.sanitize_int(data.get("coins", STARTING_COINS), STARTING_COINS, 0)
+	diamonds = SaveManager.sanitize_int(data.get("diamonds", STARTING_DIAMONDS), STARTING_DIAMONDS, 0)
+
+	# Parçalar: her türden tam 1 takılı parça; eksik tür varsayılan Sv.1 Sıradan kalır. uid çakışması önlenir.
+	var all_parts: Array = []
+	var loaded_equipped: Dictionary = SaveManager.sanitize_int_keyed_dict(data.get("equipped_parts", {}))
+	for part_type: int in GameConstants.PartType.values():
+		var part: Dictionary = SaveManager.sanitize_part_dict(loaded_equipped.get(part_type, {}))
+		if not part.is_empty() and int(part["part_type"]) == part_type:
+			equipped_parts[part_type] = part
+		all_parts.append(equipped_parts[part_type])
+	if data.has("part_inventory") and data["part_inventory"] is Array:
+		part_inventory.clear()
+		var seen: Dictionary = {}
+		for part_type: int in equipped_parts.keys():
+			seen[String((equipped_parts[part_type] as Dictionary).get("uid", ""))] = true
+		for value: Variant in data["part_inventory"]:
+			var part: Dictionary = SaveManager.sanitize_part_dict(value)
+			if part.is_empty() or seen.has(String(part["uid"])):
+				continue
+			seen[String(part["uid"])] = true
+			part_inventory.append(part)
+			all_parts.append(part)
+	PartManager.sync_uid_counter(all_parts)
+
+	# Pilotlar: yalnızca veritabanında olanlar; aktif pilot açık olmalı.
+	var drivers: Array[String] = []
+	for driver_id: String in SaveManager.sanitize_string_array(data.get("unlocked_drivers", [])):
+		if not DriverDatabase.get_driver_by_id(driver_id).is_empty():
+			drivers.append(driver_id)
+	if not drivers.is_empty():
+		unlocked_drivers.assign(drivers)
+	if not unlocked_drivers.has(GameConstants.STARTER_DRIVER_ID):
+		unlocked_drivers.append(GameConstants.STARTER_DRIVER_ID)
+	var mastery: Dictionary = SaveManager.sanitize_string_int_dict(data.get("driver_mastery_levels", {}), 1, 5)
+	for driver_id: String in unlocked_drivers:
+		driver_mastery_levels[driver_id] = int(mastery.get(driver_id, driver_mastery_levels.get(driver_id, 1)))
+	var active: String = SaveManager.sanitize_string(data.get("active_driver_id", ""), "")
+	active_driver_id = active if unlocked_drivers.has(active) else GameConstants.STARTER_DRIVER_ID
+	use_driver_livery = SaveManager.sanitize_bool(data.get("use_driver_livery", true), true)
+
+	var crates: Dictionary = SaveManager.sanitize_string_int_dict(data.get("owned_crates", {}), 0, 9999)
+	owned_crates = {}
+	for crate_id: String in crates.keys():
+		if CrateManager.has_crate(crate_id):
+			owned_crates[crate_id] = int(crates[crate_id])
+
+	var loaded_missions: Dictionary = SaveManager.sanitize_missions_state(data.get("missions", {}))
+	if not loaded_missions.is_empty():
+		missions = loaded_missions
+	var season: Dictionary = SaveManager.sanitize_gp_season_state(data.get("gp_season_state", {}))
+	if not season.is_empty():
+		gp_season_state = season
+	saved_mid_race_gp = SaveManager.sanitize_mid_race_gp(data.get("saved_mid_race_gp", {}))
+	if data.get("career_stats", null) is Dictionary:
+		for key: String in ["total_races", "wins", "podiums", "total_overtakes"]:
+			career_stats[key] = SaveManager.sanitize_int((data["career_stats"] as Dictionary).get(key, 0), 0, 0)
+	if data.get("audio_settings", null) is Dictionary:
+		var audio: Dictionary = data["audio_settings"]
+		for key: String in ["master", "engine", "sfx", "ui"]:
+			audio_settings[key] = SaveManager.sanitize_float(audio.get(key, audio_settings[key]), float(audio_settings[key]), 0.0, 1.0)
+		audio_settings["muted"] = SaveManager.sanitize_bool(audio.get("muted", false), false)
+	display_settings = DisplayManager.sanitize_settings(data.get("display_settings", {}))
+	ensure_missions_synced()
+	_emit_full_refresh()
+	EventBus.garage_updated.emit()
+	EventBus.drivers_updated.emit()
+	EventBus.driver_selected.emit(active_driver_id)
+	EventBus.crates_updated.emit()
+	EventBus.dev_mode_changed.emit(dev_mode_unlocked)
+
+
+func export_save_json_string() -> String:
+	return SaveManager.serialize_to_json(export_save_dictionary())
+
+
+## Panodan / metinden yedek yükler. Geçersizse false (mevcut profil korunur).
+func import_save_json_string(text: String) -> bool:
+	var data: Dictionary = SaveManager.parse_from_json(text)
+	if data.is_empty() or not data.has("coins") or not data.has("equipped_parts"):
+		return false
+	apply_save_dictionary(data)
+	save_now()
+	EventBus.notification_pushed.emit("Yedek yüklendi ve kaydedildi.", Color(0.25, 0.92, 0.5))
+	return true
+
+
+## Tüm kaydı siler ve profili sıfırlar (ses / ekran ayarları korunur).
+func wipe_save_and_reset() -> void:
+	var keep_audio: Dictionary = audio_settings.duplicate(true)
+	var keep_display: Dictionary = display_settings.duplicate(true)
+	SaveManager.delete_saves()
+	reset_to_defaults(false)
+	audio_settings = keep_audio
+	display_settings = keep_display
+	_emit_full_refresh()
+	EventBus.garage_updated.emit()
+	EventBus.drivers_updated.emit()
+	EventBus.driver_selected.emit(active_driver_id)
+	EventBus.crates_updated.emit()
+	EventBus.dev_mode_changed.emit(dev_mode_unlocked)
+	save_now()
+	EventBus.notification_pushed.emit("Tüm kayıt silindi, profil sıfırlandı.", Color(1.0, 0.45, 0.35))
+
+
+func update_display_settings(changes: Dictionary) -> void:
+	var merged: Dictionary = display_settings.duplicate(true)
+	for key: Variant in changes.keys():
+		merged[key] = changes[key]
+	display_settings = DisplayManager.sanitize_settings(merged)
+	apply_display_settings()
+	save_now()
+
+
+func apply_display_settings() -> void:
+	DisplayManager.apply_display_settings(display_settings, get_window())
+	if _fps_label != null:
+		_fps_label.visible = bool(display_settings.get("show_fps", false))
+
+
+func _build_fps_label() -> void:
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.layer = 95
+	add_child(layer)
+	_fps_label = Label.new()
+	_fps_label.position = Vector2(8.0, 4.0)
+	_fps_label.add_theme_font_size_override("font_size", 13)
+	_fps_label.add_theme_color_override("font_color", Color(0.4, 1.0, 0.5))
+	_fps_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps_label.add_theme_constant_override("outline_size", 4)
+	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fps_label.visible = false
+	layer.add_child(_fps_label)
 
 
 func _emit_full_refresh() -> void:
