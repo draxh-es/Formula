@@ -843,6 +843,8 @@ func _build_hud() -> void:
 	_telemetry = CarTelemetryPanel.new(true)
 	_hud_root.add_child(_telemetry)
 	_telemetry.anchor_top_right(326.0, 14.0, 394.0)
+	# Görsel paket: hız artık alt ortadaki kompakt göstergede (RaceHUD); eski panel gizli.
+	_telemetry.visible = false
 
 	# Pilot pasifi telemetri etiketi (hız göstergesinin hemen üstünde, kısa ve sade).
 	_driver_passive_label = UiKit.make_label("", 13, UiKit.COLOR_TEXT, true)
@@ -853,8 +855,8 @@ func _build_hud() -> void:
 	_driver_passive_label.set_anchor(SIDE_BOTTOM, 1.0)
 	_driver_passive_label.offset_left = -200.0
 	_driver_passive_label.offset_right = 200.0
-	_driver_passive_label.offset_top = -236.0
-	_driver_passive_label.offset_bottom = -212.0
+	_driver_passive_label.offset_top = -120.0
+	_driver_passive_label.offset_bottom = -96.0
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
@@ -1029,10 +1031,10 @@ func _build_skills_panel() -> void:
 	_skills_panel.set_anchor(SIDE_RIGHT, 1.0)
 	_skills_panel.set_anchor(SIDE_TOP, 0.0)
 	_skills_panel.set_anchor(SIDE_BOTTOM, 0.0)
-	_skills_panel.offset_left = -408.0
+	_skills_panel.offset_left = -266.0
 	_skills_panel.offset_right = -14.0
-	_skills_panel.offset_top = 470.0
-	_skills_panel.offset_bottom = 516.0
+	_skills_panel.offset_top = 276.0
+	_skills_panel.offset_bottom = 322.0
 	_skills_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_skills_panel.grow_vertical = Control.GROW_DIRECTION_END
 	_skills_panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.06, 0.07, 0.09, 0.84), 10, UiKit.COLOR_BORDER, 1, 10, 8))
@@ -2156,7 +2158,7 @@ func _update_hud(dt: float) -> void:
 	var display_lap: int = mini(player.current_lap, total_laps)
 	_lap_label.text = "TUR %d/%d" % [display_lap, total_laps]
 	_lap_timer_label.text = UiKit.format_race_time(player.current_lap_time if race_state == RaceState.RACING else 0.0)
-	_telemetry.update_from_car(player)
+	_race_hud.update_speed_display(player)
 	_update_skills_panel()
 	_update_cockpit_and_audio(dt)
 
@@ -2215,7 +2217,7 @@ func _update_hud_occlusion(dt: float) -> void:
 	if camera == null or player == null:
 		return
 	var car_rect: Rect2 = _get_player_screen_rect()
-	var panels: Array[Control] = [_gp_box, _telemetry, _skills_panel, _race_hud.cockpit_panel]
+	var panels: Array[Control] = [_gp_box, _skills_panel]
 	for panel: Control in panels:
 		if panel == null or not panel.visible:
 			continue

@@ -12,8 +12,9 @@
   yedekten kurtarma, pano yedeği), ekran/grafik ayarları, Oyundan Çık (Aşama 15).
 - **Görsel paket (2026-11-26):** detaylı prosedürel F1 aracı (`f1_car_visual.gd`: hiyerarşik kökler, DRS, fren ısısı,
   kıvılcım, hasar, parça seviyesine göre aero detayları) + garajda ışık altında süzülen gerçekçi 3D parça görselleri
-  (`part_hologram.gd`, `REALISTIC_STYLE`), üst ortada arka ayna (Ayarlar/Ekran: "Arka Ayna"), hız/vites/yetenek
-  panelleri sağ sütunda; araç bir panelin arkasına girince panel saydamlaşır.
+  (`part_hologram.gd`, `REALISTIC_STYLE`), üst ortada arka ayna (Ayarlar/Ekran: "Arka Ayna"), alt ortada kompakt
+  vites/LED/hız/DRS göstergesi (RaceHUD; eski CarTelemetryPanel yarışta gizli), aktif yetenekler mini haritanın altında;
+  araç GP kutusu / yetenek panelinin arkasına girince panel saydamlaşır.
 - Kalan: `.exe` export — Godot 4.7.2 export şablonları kurulu değil (Editor → Manage Export Templates →
   Download and Install), sonra Project → Export → Windows Desktop → `build/F1AutoRacePC.exe` (`export_presets.cfg` hazır).
 - **Git deposu** (`main` dalı, 2026-11-25'te Aşama 1–11 ile başlatıldı). Her aşama bitince test edilip

@@ -17,6 +17,13 @@ const PROXIMITY_LONG_RANGE: float = 5.5
 
 var minimap: TrackMinimap
 var cockpit_panel: PanelContainer
+const COCKPIT_WIDTH: float = 290.0
+var _speed_label: Label
+var _last_speed_text: String = ""
+var _overtake_label: Label
+var _overtake_bar: ProgressBar
+var _overtake_fill: StyleBoxFlat
+var _overtake_state: int = -1
 var _gear_label: Label
 var _gear_caption: Label
 var _leds: Array[Panel] = []
@@ -199,60 +206,131 @@ static func compute_proximity(player_car: F1Car, all_cars: Array[F1Car], spline:
 	return Vector2i(left, right)
 
 
+## Kompakt alt orta gösterge (görsel paket): üstte 15 LED, ortada vites | hız | KM/H, altta ince Overtake/DRS çubuğu.
+## Küçük ve yarı saydam — araç alt ortada görünür kalır.
 func _build_cockpit() -> void:
 	var panel: PanelContainer = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Görsel paket: sağ sütunda mini haritanın altında (araç alt ortada görünür kalır).
-	panel.set_anchor(SIDE_LEFT, 1.0)
-	panel.set_anchor(SIDE_RIGHT, 1.0)
-	panel.set_anchor(SIDE_TOP, 0.0)
-	panel.set_anchor(SIDE_BOTTOM, 0.0)
-	panel.offset_left = -408.0
-	panel.offset_right = -14.0
-	panel.offset_top = 276.0
-	panel.offset_bottom = 319.0
-	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.set_anchor(SIDE_LEFT, 0.5)
+	panel.set_anchor(SIDE_RIGHT, 0.5)
+	panel.set_anchor(SIDE_TOP, 1.0)
+	panel.set_anchor(SIDE_BOTTOM, 1.0)
+	panel.offset_left = -COCKPIT_WIDTH * 0.5
+	panel.offset_right = COCKPIT_WIDTH * 0.5
+	panel.offset_top = -88.0
+	panel.offset_bottom = -8.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.03, 0.035, 0.05, 0.62), 12, Color(1.0, 1.0, 1.0, 0.08), 1, 10, 5))
 	cockpit_panel = panel
-	panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.03, 0.035, 0.05, 0.9), 10, UiKit.COLOR_BORDER, 1, 10, 4))
 	add_child(panel)
-	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.add_child(row)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(box)
+
+	# 15 devir LED'i
+	var leds_row: HBoxContainer = HBoxContainer.new()
+	leds_row.add_theme_constant_override("separation", 3)
+	leds_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	leds_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(leds_row)
+	_led_off_style = UiKit.make_style(Color(0.14, 0.15, 0.18, 0.9), 5, Color(0.0, 0.0, 0.0, 0.5), 1, 0, 0)
+	_led_flash_style = UiKit.make_style(Color(0.35, 0.55, 1.0), 5, Color(0.7, 0.85, 1.0), 1, 0, 0)
+	_led_flash_style.shadow_color = Color(0.3, 0.5, 1.0, 0.8)
+	_led_flash_style.shadow_size = 4
+	for i: int in range(LED_COUNT):
+		var color: Color = Color(0.15, 0.9, 0.3) if i < 5 else (Color(1.0, 0.15, 0.1) if i < 10 else Color(0.3, 0.5, 1.0))
+		var on: StyleBoxFlat = UiKit.make_style(color, 5, color.lightened(0.4), 1, 0, 0)
+		on.shadow_color = Color(color.r, color.g, color.b, 0.6)
+		on.shadow_size = 3
+		_led_on_styles.append(on)
+		var led: Panel = Panel.new()
+		led.custom_minimum_size = Vector2(10.0, 10.0)
+		led.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		led.add_theme_stylebox_override("panel", _led_off_style)
+		leds_row.add_child(led)
+		_leds.append(led)
+
+	# Vites | hız | KM/H
+	var main_row: HBoxContainer = HBoxContainer.new()
+	main_row.add_theme_constant_override("separation", 8)
+	main_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	main_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(main_row)
 	var gear_box: VBoxContainer = VBoxContainer.new()
-	gear_box.add_theme_constant_override("separation", -4)
-	gear_box.custom_minimum_size = Vector2(54.0, 0.0)
+	gear_box.add_theme_constant_override("separation", -6)
+	gear_box.custom_minimum_size = Vector2(44.0, 0.0)
 	gear_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_gear_label = UiKit.make_label("N", 24, UiKit.COLOR_PLAYER, true)
+	_gear_label = UiKit.make_label("N", 22, UiKit.COLOR_PLAYER, true)
 	_gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gear_box.add_child(_gear_label)
 	_gear_caption = UiKit.make_label("VİTES", 8, UiKit.COLOR_TEXT_DIM, true)
 	_gear_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gear_box.add_child(_gear_caption)
-	row.add_child(gear_box)
-	var leds_row: HBoxContainer = HBoxContainer.new()
-	leds_row.add_theme_constant_override("separation", 4)
-	leds_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	leds_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	leds_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(leds_row)
-	_led_off_style = UiKit.make_style(Color(0.12, 0.13, 0.16), 7, Color(0.0, 0.0, 0.0, 0.6), 1, 0, 0)
-	_led_flash_style = UiKit.make_style(Color(0.35, 0.55, 1.0), 7, Color(0.7, 0.85, 1.0), 1, 0, 0)
-	_led_flash_style.shadow_color = Color(0.3, 0.5, 1.0, 0.8)
-	_led_flash_style.shadow_size = 6
-	for i: int in range(LED_COUNT):
-		var color: Color = Color(0.15, 0.9, 0.3) if i < 5 else (Color(1.0, 0.15, 0.1) if i < 10 else Color(0.3, 0.5, 1.0))
-		var on: StyleBoxFlat = UiKit.make_style(color, 7, color.lightened(0.4), 1, 0, 0)
-		on.shadow_color = Color(color.r, color.g, color.b, 0.6)
-		on.shadow_size = 4
-		_led_on_styles.append(on)
-		var led: Panel = Panel.new()
-		led.custom_minimum_size = Vector2(15.0, 15.0)
-		led.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		led.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		led.add_theme_stylebox_override("panel", _led_off_style)
-		leds_row.add_child(led)
-		_leds.append(led)
+	main_row.add_child(gear_box)
+	var divider: ColorRect = ColorRect.new()
+	divider.color = Color(1.0, 1.0, 1.0, 0.12)
+	divider.custom_minimum_size = Vector2(1.0, 30.0)
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main_row.add_child(divider)
+	_speed_label = UiKit.make_label("0", 30, UiKit.COLOR_TEXT, true)
+	_speed_label.custom_minimum_size = Vector2(70.0, 0.0)
+	_speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	main_row.add_child(_speed_label)
+	var unit: Label = UiKit.make_label("KM/H", 11, UiKit.COLOR_TEXT_DIM, true)
+	unit.size_flags_vertical = Control.SIZE_SHRINK_END
+	main_row.add_child(unit)
+
+	# İnce Overtake / DRS çubuğu
+	var overtake_row: HBoxContainer = HBoxContainer.new()
+	overtake_row.add_theme_constant_override("separation", 6)
+	overtake_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(overtake_row)
+	_overtake_label = UiKit.make_label("OVERTAKE", 9, UiKit.COLOR_TEXT_DIM, true)
+	_overtake_label.custom_minimum_size = Vector2(58.0, 0.0)
+	overtake_row.add_child(_overtake_label)
+	_overtake_fill = UiKit.make_style(UiKit.COLOR_SLIPSTREAM, 2, UiKit.COLOR_TRANSPARENT, 0, 0, 0)
+	_overtake_bar = ProgressBar.new()
+	_overtake_bar.max_value = 1.0
+	_overtake_bar.show_percentage = false
+	_overtake_bar.custom_minimum_size = Vector2(0.0, 4.0)
+	_overtake_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_overtake_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_overtake_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overtake_bar.add_theme_stylebox_override("background", UiKit.make_style(Color(0.0, 0.0, 0.0, 0.5), 2, UiKit.COLOR_TRANSPARENT, 0, 0, 0))
+	_overtake_bar.add_theme_stylebox_override("fill", _overtake_fill)
+	overtake_row.add_child(_overtake_bar)
+
+
+## Kompakt göstergede hız ve Overtake/DRS durumu (her kare).
+func update_speed_display(car: F1Car) -> void:
+	if car == null or _speed_label == null:
+		return
+	var text: String = "%d" % roundi(car.get_speed_kmh())
+	if text != _last_speed_text:
+		_last_speed_text = text
+		_speed_label.text = text
+	_overtake_bar.value = car.get_overtake_bar_value()
+	var state: int = 0
+	if car.is_overtake_mode:
+		state = 1
+	elif car.overtake_cooldown > 0.0:
+		state = 2
+		_overtake_bar.value = 1.0 - car.overtake_cooldown / F1Car.OVERTAKE_COOLDOWN
+	if state == _overtake_state:
+		return
+	_overtake_state = state
+	match state:
+		1:
+			_overtake_fill.bg_color = UiKit.COLOR_OVERTAKE
+			_overtake_label.text = "DRS AÇIK"
+		2:
+			_overtake_fill.bg_color = UiKit.COLOR_TEXT_DIM
+			_overtake_label.text = "BEKLEME"
+		_:
+			_overtake_fill.bg_color = UiKit.COLOR_SLIPSTREAM
+			_overtake_label.text = "OVERTAKE"
 
 
 func _build_radar() -> void:
