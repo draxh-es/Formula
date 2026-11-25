@@ -364,6 +364,10 @@ func setup(track_spline: TrackSpline, data: Dictionary, player_controlled: bool)
 	elif base_stats.is_empty():
 		base_stats = PartManager.get_neutral_car_stats()
 	_refresh_stat_multipliers()
+	# Görsel paket: oyuncu aracında parça seviyesine göre aero detayları + titanyum kıvılcımları; AI'da kıvılcım kapalı (22 araç FPS).
+	if is_player:
+		visual.apply_part_visual_tiers(GameState.equipped_parts)
+	visual.set_sparks_enabled(is_player)
 	_update_transform()
 
 
@@ -739,7 +743,8 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 	_update_transform()
 	visual.set_kerb_vibration(1.0 if is_on_kerb and current_speed > 5.0 else 0.0)
 	# multipliers.is_card_boosting (+ süreli add_modifier hız etkileri) -> arka ERS ışığı.
-	visual.update_visuals(dt, current_speed, steer_input, is_braking, is_overtake_mode, is_card_boosting())
+	visual.set_pit_limiter_active(is_in_pit())
+	visual.update_visuals(dt, current_speed, steer_input, is_braking, is_overtake_mode, is_card_boosting(), is_on_kerb)
 
 
 ## Hava koridoru, otomatik Overtake (DRS+ERS), savunma/bloklama ve yan yana temas.

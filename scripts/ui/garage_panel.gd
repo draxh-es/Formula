@@ -337,10 +337,13 @@ func _create_slot(part_type: int) -> Control:
 	var row: HBoxContainer = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	slot.add_child(row)
+	# Görsel paket: havada süzülen 3D parça hologramı.
+	row.add_child(PartHologram.create(part_type, part, Vector2(66.0, 48.0)))
 
 	var info: VBoxContainer = VBoxContainer.new()
 	info.add_theme_constant_override("separation", -1)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	info.add_child(UiKit.make_label(_upper_tr(GameConstants.get_part_name(part_type)), 14, UiKit.COLOR_TEXT, true))
 	if part.is_empty():
 		info.add_child(UiKit.make_label("Takılı parça yok", 11, UiKit.COLOR_TEXT_DIM))
@@ -452,18 +455,32 @@ func _rebuild_detail() -> void:
 	title_row.add_child(UiKit.make_label("Sv. %d / %d  •  %d PR" % [int(part.get("level", 1)), GameConstants.MAX_PART_LEVEL, int(bonuses.get("power_rating", 0))], 13, UiKit.COLOR_TEXT, true))
 	_detail_box.add_child(title_row)
 
+	# Görsel paket: seçili parçanın canlı dönen 3D hologramı (solda) + statlar (sağda).
+	var body: HBoxContainer = HBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
+	_detail_box.add_child(body)
+	var hologram: PartHologram = PartHologram.create(part_type, part, Vector2(190.0, 128.0), true)
+	body.add_child(hologram)
+	var stats: VBoxContainer = VBoxContainer.new()
+	stats.add_theme_constant_override("separation", 4)
+	stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	body.add_child(stats)
+	if F1CarVisual.is_part_tier(part):
+		stats.add_child(UiKit.make_label("✦ Araçta görünür aero yükseltmesi aktif (Sv. 5+ / Epik+)", 11, rarity_color, true))
+
 	var bonus_list: Array = bonuses.get("bonuses", [])
 	for bonus: Variant in bonus_list:
 		var entry: Dictionary = bonus
 		var text: String = "%s: %s" % [String(entry.get("role", "")), String(entry.get("text", ""))]
 		if String(entry.get("stat", "")) == "top_speed":
 			text += "  (+%.1f km/s)" % float(bonuses.get("top_speed_kmh_gain", 0.0))
-		_detail_box.add_child(UiKit.make_label(text, 12, UiKit.COLOR_TEXT))
+		stats.add_child(UiKit.make_label(text, 12, UiKit.COLOR_TEXT))
 
 	var info: Dictionary = GameConstants.PART_DATA.get(part_type, {})
 	var description: Label = UiKit.make_label(String(info.get("description", "")), 11, UiKit.COLOR_TEXT_DIM)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_detail_box.add_child(description)
+	stats.add_child(description)
 
 	if not equipped:
 		var current: Dictionary = GameState.get_equipped_part(part_type)
@@ -550,9 +567,15 @@ func _create_inventory_card(part: Dictionary) -> Control:
 		style.shadow_size = 8
 	card.add_theme_stylebox_override("panel", style)
 
+	var card_row: HBoxContainer = HBoxContainer.new()
+	card_row.add_theme_constant_override("separation", 6)
+	card_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(card_row)
+	card_row.add_child(PartHologram.create(part_type, part, Vector2(62.0, 60.0)))
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 1)
-	card.add_child(vbox)
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_row.add_child(vbox)
 
 	var top: HBoxContainer = HBoxContainer.new()
 	var name_label: Label = UiKit.make_label(_upper_tr(GameConstants.get_part_name(part_type)), 13, UiKit.COLOR_TEXT, true)

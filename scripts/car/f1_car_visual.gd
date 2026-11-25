@@ -1,57 +1,117 @@
 class_name F1CarVisual
 extends Node3D
-## F1 AutoRace PC — Prosedürel 3D F1 aracı (harici model yok).
+## F1 AutoRace PC — Detaylı prosedürel 3D F1 aracı (harici model / doku YOK).
 ##
-## Gerçek F1 oranları: uzunluk ~5.4 m (ön kanat ucu -> arka kanat), genişlik 2.0 m,
-## dingil mesafesi 3.6 m, 18 inç (Ø 0.72 m) lastikler. Yerel uzay: -Z ileri, +X sağ, Y yukarı.
-## Orijin zemindedir (lastiklerin alt noktası Y = 0); araç pist yüzeyine tam oturur.
+## Gerçek F1 oranları: uzunluk ~5.1 m (ön kanat ucu → arka kanat), genişlik 2.0 m, dingil mesafesi 3.6 m,
+## dar ön (0.34 m) / geniş arka (0.44 m) lastikler, Ø 0.72 m. Yerel uzay: -Z ileri, +Z geri, +X sağ, +Y yukarı.
+## Orijin zemindedir: 4 lastiğin alt noktası Y = 0.0 düzlemine oturur.
 ##
-## Performans: gövde parçaları renk grubuna göre tek ArrayMesh'te birleştirilir ve tüm araçlar
-## aynı mesh'leri paylaşır (statik önbellek). Livery yalnızca malzeme renklerini değiştirir.
+## Hiyerarşi:
+##   self
+##   ├─ chassis_root (gövde yatışı / burun dalışı / bordür titreşimi)
+##   │   ├─ burun, monokok, undercut sidepod'lar, coke-bottle motor kapağı, airbox, köpekbalığı yüzgeci, T-cam,
+##   │   │  kokpit, kask + vizör, 3 kollu Halo, aynalar, ERS vurgu şeritleri
+##   │   ├─ front_wing_root (ana plaka + 2 flap + endplate + diveplane + pylon)
+##   │   ├─ rear_wing_root  (kuğu boynu + beam wing + ana plaka + endplate + drs_flap_pivot)
+##   │   ├─ floor_root      (taban + fence + difüzör + kaza yapısı + yağmur/ERS LED + egzoz)
+##   │   └─ effects_root    (titanyum kıvılcımları)
+##   ├─ suspension_root (çift salıncak kolları + direksiyon rotları + push-rod)
+##   └─ wheels_root     (front_left_pivot / front_right_pivot / rear pivotlar → spinner + sabit fren diski)
+##
+## Performans (22 araç / 60+ FPS): parçalar malzeme grubuna göre tek ArrayMesh'te birleştirilir, tüm araçlar
+## aynı mesh'leri ve ortak statik malzemeleri paylaşır; küçük detaylar uzakta çizilmez (visibility_range).
 
 const WHEEL_RADIUS: float = 0.36
 const FRONT_AXLE_Z: float = -1.75
 const REAR_AXLE_Z: float = 1.85
 const FRONT_TRACK_X: float = 0.80
 const REAR_TRACK_X: float = 0.78
-const FRONT_TIRE_WIDTH: float = 0.36
-const REAR_TIRE_WIDTH: float = 0.42
+const FRONT_TIRE_WIDTH: float = 0.34
+const REAR_TIRE_WIDTH: float = 0.44
 const MAX_STEER_ANGLE: float = 0.22
-const DRS_CLOSED_ANGLE: float = -34.0
+## DRS: kapalıyken dik açı, açıkken ~24° yukarı yatar.
+const DRS_CLOSED_ANGLE: float = -30.0
 const DRS_OPEN_ANGLE: float = -6.0
 const DRS_SPEED: float = 7.0
+const MAX_ROLL: float = 0.028
+const SPARK_SPEED_MPS: float = 73.0
+const DETAIL_VISIBILITY_RANGE: float = 95.0
+const TIER_LEVEL: int = 5
 
-const COLOR_CARBON: Color = Color(0.07, 0.075, 0.085)
-const COLOR_TIRE: Color = Color(0.05, 0.05, 0.055)
-const COLOR_RIM: Color = Color(0.22, 0.23, 0.25)
+const COLOR_CARBON: Color = Color(0.075, 0.08, 0.09)
+const COLOR_RUBBER: Color = Color(0.06, 0.06, 0.065)
+const COLOR_RIM: Color = Color(0.14, 0.15, 0.17)
 const COLOR_RAIN_LIGHT_OFF: Color = Color(0.22, 0.03, 0.03)
 const COLOR_RAIN_LIGHT_ON: Color = Color(1.0, 0.08, 0.05)
+const COLOR_BRAKE_COLD: Color = Color(0.16, 0.15, 0.15)
+const COLOR_BRAKE_HOT: Color = Color(1.0, 0.36, 0.08)
 
+# ---- Paylaşılan statik kaynaklar ----
 static var _mesh_cache: Dictionary = {}
-static var _carbon_material: StandardMaterial3D = null
-static var _tire_material: StandardMaterial3D = null
-static var _rim_material: StandardMaterial3D = null
+static var mat_carbon: StandardMaterial3D = null
+static var mat_rubber: StandardMaterial3D = null
+static var mat_rim: StandardMaterial3D = null
+static var mat_rim_premium: StandardMaterial3D = null
+static var mat_visor: StandardMaterial3D = null
+static var mat_titanium: StandardMaterial3D = null
+static var mat_gold_accent: StandardMaterial3D = null
+static var _spark_process: ParticleProcessMaterial = null
+static var _spark_mesh: BoxMesh = null
 
-var _primary_material: StandardMaterial3D = StandardMaterial3D.new()
-var _secondary_material: StandardMaterial3D = StandardMaterial3D.new()
-var _helmet_material: StandardMaterial3D = StandardMaterial3D.new()
-var _compound_material: StandardMaterial3D = StandardMaterial3D.new()
-var _rain_light_material: StandardMaterial3D = StandardMaterial3D.new()
-var _ers_material: StandardMaterial3D = StandardMaterial3D.new()
+# ---- Araca özel malzemeler ----
+var mat_primary: StandardMaterial3D = StandardMaterial3D.new()
+var mat_secondary: StandardMaterial3D = StandardMaterial3D.new()
+var mat_helmet: StandardMaterial3D = StandardMaterial3D.new()
+var mat_tire_ring: StandardMaterial3D = StandardMaterial3D.new()
+var mat_brake_disc: StandardMaterial3D = StandardMaterial3D.new()
+var mat_rain_light: StandardMaterial3D = StandardMaterial3D.new()
+var mat_ers: StandardMaterial3D = StandardMaterial3D.new()
 
-var _body_root: Node3D = null
-var _drs_pivot: Node3D = null
-var _front_pivots: Array[Node3D] = []
+# ---- Hiyerarşi ----
+var chassis_root: Node3D
+var front_wing_root: Node3D
+var rear_wing_root: Node3D
+var floor_root: Node3D
+var wheels_root: Node3D
+var suspension_root: Node3D
+var effects_root: Node3D
+var drs_flap_pivot: Node3D
+var front_left_pivot: Node3D
+var front_right_pivot: Node3D
+
 var _wheel_spinners: Array[Node3D] = []
+var _rim_instances: Array[MeshInstance3D] = []
+var _front_wing_tip_left: MeshInstance3D
+var _mirror_left: MeshInstance3D
+var _tcam: MeshInstance3D
+var _fw_tier: MeshInstance3D
+var _fw_edge: MeshInstance3D
+var _rw_tier: MeshInstance3D
+var _rw_edge: MeshInstance3D
+var _chassis_tier: MeshInstance3D
+var _ers_strips: Array[MeshInstance3D] = []
+var _sparks: GPUParticles3D
 
 var _wheel_angle: float = 0.0
 var _steer_visual: float = 0.0
 var _drs_blend: float = 0.0
 var _pitch: float = 0.0
+var _roll: float = 0.0
+var _last_speed: float = 0.0
 var _time: float = 0.0
 var _kerb_vibration: float = 0.0
 var _rain_light_state: int = -1
 var _ers_state: int = -1
+var _brake_heat: float = 0.0
+var _brake_temp_external: float = 0.0
+var _brake_shown: float = -1.0
+var _sparks_enabled: bool = false
+var _spark_burst_timer: float = 0.0
+var _pit_limiter: bool = false
+var _drs_locked: bool = false
+var _fw_damage: float = 0.0
+var _rw_damage: float = 0.0
+var _chassis_damage: float = 0.0
 
 
 func _init() -> void:
@@ -61,17 +121,19 @@ func _init() -> void:
 
 
 # ==============================================================================
-# GENEL API
+# GENEL API (geriye dönük uyumlu)
 # ==============================================================================
 func set_livery(primary_color: Color, secondary_color: Color, helmet_color: Color) -> void:
-	_primary_material.albedo_color = primary_color
-	_secondary_material.albedo_color = secondary_color
-	_helmet_material.albedo_color = helmet_color
+	mat_primary.albedo_color = primary_color
+	mat_secondary.albedo_color = secondary_color
+	mat_helmet.albedo_color = helmet_color
 
 
-## Jant kenarındaki lastik hamuru şeridi (Aşama 12: Yumuşak kırmızı, Orta sarı, Sert beyaz).
+## Lastik yanak şeridi (Yumuşak kırmızı / Orta sarı / Sert beyaz; ileride Inter yeşil / Wet mavi).
 func set_tire_compound_color(color: Color) -> void:
-	_compound_material.albedo_color = color
+	mat_tire_ring.albedo_color = color
+	mat_tire_ring.emission = color
+	mat_tire_ring.emission_energy_multiplier = 0.15
 
 
 ## Bordür titreşimi (0..1). F1Car tarafından ayarlanır.
@@ -79,113 +141,309 @@ func set_kerb_vibration(amount: float) -> void:
 	_kerb_vibration = clampf(amount, 0.0, 1.0)
 
 
-func update_visuals(delta: float, speed_mps: float, steer_input: float, is_braking: bool, is_overtake_active: bool, is_card_boosting: bool) -> void:
-	_time += delta
+## Pit limitörü: arka LED yanıp söner.
+func set_pit_limiter_active(active: bool) -> void:
+	_pit_limiter = active
 
-	# Tekerlek dönüşü (ileri hareket -> X ekseni etrafında negatif dönüş).
+
+## 0.0 soğuk → 1.0 aşırı ısınmış fren diski (dış kaynaklı taban değer; frenleme ısısı üstüne eklenir).
+func set_brake_temperature(temp_norm: float) -> void:
+	_brake_temp_external = clampf(temp_norm, 0.0, 1.0)
+
+
+## Kıvılcımlar: oyuncu aracında tam, AI'da kapalı (22 araçta FPS korunur).
+func set_sparks_enabled(enabled: bool) -> void:
+	_sparks_enabled = enabled
+	if _sparks != null:
+		_sparks.visible = enabled
+		if not enabled:
+			_sparks.emitting = false
+
+
+## Bölgesel hasar (0..1). > 0.35: ön kanat yamulur ve sol uç plakası kopar; arka kanat eğilir ve DRS kilitlenir;
+## gövdede sol ayna (> 0.35) ve T-cam (> 0.7) kopar. 0.0 = tamir edilmiş.
+func set_part_damage(front_wing_dmg: float, rear_wing_dmg: float, chassis_dmg: float) -> void:
+	_fw_damage = clampf(front_wing_dmg, 0.0, 1.0)
+	_rw_damage = clampf(rear_wing_dmg, 0.0, 1.0)
+	_chassis_damage = clampf(chassis_dmg, 0.0, 1.0)
+	var fw_broken: bool = _fw_damage > 0.35
+	front_wing_root.rotation_degrees = Vector3(-2.5 * _fw_damage, 0.0, 4.0 * _fw_damage) if fw_broken else Vector3.ZERO
+	front_wing_root.position = Vector3(0.0, -0.03 * _fw_damage, 0.0) if fw_broken else Vector3.ZERO
+	_front_wing_tip_left.visible = not fw_broken
+	var rw_broken: bool = _rw_damage > 0.35
+	rear_wing_root.rotation_degrees = Vector3(0.0, 0.0, -3.5 * _rw_damage) if rw_broken else Vector3.ZERO
+	_drs_locked = rw_broken
+	_mirror_left.visible = _chassis_damage <= 0.35
+	_tcam.visible = _chassis_damage <= 0.7
+
+
+## Takılı parçaların seviye / nadirliğine göre abartısız aero detayları (Seviye 5+ veya Epik+).
+## Efsanevi parçalarda vurgu kenarları altın tonunda.
+func apply_part_visual_tiers(equipped_parts: Dictionary) -> void:
+	var front: Dictionary = _part_of(equipped_parts, GameConstants.PartType.FRONT_WING)
+	var rear: Dictionary = _part_of(equipped_parts, GameConstants.PartType.REAR_WING)
+	var ers: Dictionary = _part_of(equipped_parts, GameConstants.PartType.ERS)
+	var tire: Dictionary = _part_of(equipped_parts, GameConstants.PartType.TIRE)
+	var chassis: Dictionary = _part_of(equipped_parts, GameConstants.PartType.CHASSIS)
+	_fw_tier.visible = _is_tier(front)
+	_fw_edge.visible = _is_tier(front)
+	_fw_edge.material_override = _accent_for(front)
+	_rw_tier.visible = _is_tier(rear)
+	_rw_edge.visible = _is_tier(rear)
+	_rw_edge.material_override = _accent_for(rear)
+	_chassis_tier.visible = _is_tier(chassis)
+	_chassis_tier.material_override = _accent_for(chassis)
+	for strip: MeshInstance3D in _ers_strips:
+		strip.visible = _is_tier(ers)
+	var rim: StandardMaterial3D = mat_rim_premium if _is_tier(tire) else mat_rim
+	if int(tire.get("rarity", 0)) >= GameConstants.Rarity.LEGENDARY:
+		rim = mat_gold_accent
+	for instance: MeshInstance3D in _rim_instances:
+		instance.material_override = rim
+
+
+## is_overtake_active: DRS + ERS • is_on_kerb: kıvılcım ve titreşim.
+func update_visuals(delta: float, speed_mps: float, steer_input: float, is_braking: bool, is_overtake_active: bool = false, is_card_boosting: bool = false, is_on_kerb: bool = false) -> void:
+	_time += delta
+	var dt_blend: float = clampf(delta * 8.0, 0.0, 1.0)
+
+	# Tekerlek dönüşü (ileri hareket → X ekseni etrafında negatif dönüş) ve ön teker direksiyonu.
 	_wheel_angle = fmod(_wheel_angle + speed_mps / WHEEL_RADIUS * delta, TAU)
 	for spinner: Node3D in _wheel_spinners:
 		spinner.rotation.x = -_wheel_angle
-
-	# Ön tekerlek direksiyon açısı (sağa = Y etrafında negatif).
 	_steer_visual = lerpf(_steer_visual, clampf(steer_input, -1.0, 1.0) * MAX_STEER_ANGLE, clampf(delta * 12.0, 0.0, 1.0))
-	for pivot: Node3D in _front_pivots:
-		pivot.rotation.y = -_steer_visual
+	front_left_pivot.rotation.y = -_steer_visual
+	front_right_pivot.rotation.y = -_steer_visual
 
-	# DRS kanatçığı: Overtake modu aktifken yukarı açılır.
-	_drs_blend = move_toward(_drs_blend, 1.0 if is_overtake_active else 0.0, DRS_SPEED * delta)
-	_drs_pivot.rotation_degrees.x = lerpf(DRS_CLOSED_ANGLE, DRS_OPEN_ANGLE, _drs_blend)
+	# Gövde: virajda dışa doğru hafif yatış, frende burun dalışı, hızlanmada arka çökme, bordürde titreşim.
+	var speed_factor: float = clampf(speed_mps / 70.0, 0.0, 1.0)
+	_roll = lerpf(_roll, clampf(steer_input, -1.0, 1.0) * MAX_ROLL * speed_factor, dt_blend)
+	var accel: float = (speed_mps - _last_speed) / maxf(delta, 0.001)
+	_last_speed = speed_mps
+	var target_pitch: float = 0.0
+	if is_braking:
+		target_pitch = -0.014
+	elif accel > 2.0 and speed_mps > 3.0:
+		target_pitch = 0.006
+	_pitch = lerpf(_pitch, target_pitch, dt_blend)
+	chassis_root.rotation = Vector3(_pitch, 0.0, _roll)
+	chassis_root.position.y = sin(_time * 58.0) * 0.012 * _kerb_vibration
 
-	# Frenlemede çok hafif burun dalışı, bordürde hafif titreşim.
-	_pitch = lerpf(_pitch, -0.012 if is_braking else 0.0, clampf(delta * 8.0, 0.0, 1.0))
-	_body_root.rotation.x = _pitch
-	_body_root.position.y = sin(_time * 58.0) * 0.012 * _kerb_vibration
+	# DRS kanatçığı (hasarlı arka kanatta kilitli kalır).
+	_drs_blend = move_toward(_drs_blend, 1.0 if is_overtake_active and not _drs_locked else 0.0, DRS_SPEED * delta)
+	drs_flap_pivot.rotation_degrees.x = lerpf(DRS_CLOSED_ANGLE, DRS_OPEN_ANGLE, _drs_blend)
 
-	# Arka LED (yağmur/ERS lambası): frende sabit, ERS/Overtake/kart boost'ta yanıp söner.
+	# Fren diski ısısı: frenlemede hızla ısınır, düzlükte soğur.
+	if is_braking and speed_mps > 15.0:
+		_brake_heat = minf(_brake_heat + delta * 1.6, 1.0)
+	else:
+		_brake_heat = maxf(_brake_heat - delta * 0.45, 0.0)
+	_apply_brake_glow(maxf(_brake_heat, _brake_temp_external))
+
+	# Arka LED: frende sabit; DRS / ERS / kart boost / pit limitöründe yanıp söner.
 	var energy_active: bool = is_overtake_active or is_card_boosting
 	var light_state: int = 0
-	if energy_active:
+	if energy_active or _pit_limiter:
 		light_state = 2 if fmod(_time, 0.24) < 0.12 else 0
 	elif is_braking:
 		light_state = 1
 	_set_rain_light(light_state)
 	_set_ers_glow(1 if energy_active else 0)
 
+	# Titanyum kıvılcımları: yüksek hızda veya hızlıca bordüre çıkınca kısa patlamalar.
+	if _sparks_enabled and _sparks != null:
+		var trigger: bool = speed_mps > SPARK_SPEED_MPS or (is_on_kerb and speed_mps > 45.0)
+		_spark_burst_timer -= delta
+		if trigger and _spark_burst_timer <= 0.0:
+			_spark_burst_timer = randf_range(0.25, 0.9)
+			_sparks.restart()
+			_sparks.emitting = true
+
 
 # ==============================================================================
 # İNŞA
 # ==============================================================================
 func _setup_materials() -> void:
-	_primary_material.albedo_color = Color(0.88, 0.02, 0.0)
-	_primary_material.metallic = 0.25
-	_primary_material.roughness = 0.38
-	_secondary_material.albedo_color = Color(0.95, 0.95, 0.97)
-	_secondary_material.metallic = 0.2
-	_secondary_material.roughness = 0.4
-	_helmet_material.albedo_color = Color(1.0, 0.85, 0.1)
-	_helmet_material.roughness = 0.25
-	_helmet_material.metallic = 0.3
-	_compound_material.albedo_color = Color(1.0, 0.82, 0.1)
-	_compound_material.roughness = 0.6
-	_rain_light_material.albedo_color = COLOR_RAIN_LIGHT_OFF
-	_rain_light_material.emission = Color(1.0, 0.05, 0.03)
-	_ers_material.albedo_color = Color(0.1, 0.1, 0.12)
-	_ers_material.emission = Color(0.35, 0.65, 1.0)
+	mat_primary.albedo_color = Color(0.88, 0.02, 0.0)
+	mat_primary.metallic = 0.35
+	mat_primary.roughness = 0.22
+	mat_primary.clearcoat_enabled = true
+	mat_primary.clearcoat = 0.85
+	mat_primary.clearcoat_roughness = 0.15
+	mat_secondary.albedo_color = Color(0.95, 0.95, 0.97)
+	mat_secondary.metallic = 0.25
+	mat_secondary.roughness = 0.28
+	mat_helmet.albedo_color = Color(1.0, 0.85, 0.1)
+	mat_helmet.metallic = 0.3
+	mat_helmet.roughness = 0.2
+	mat_helmet.clearcoat_enabled = true
+	mat_helmet.clearcoat = 0.7
+	mat_tire_ring.albedo_color = Color(1.0, 0.82, 0.1)
+	mat_tire_ring.roughness = 0.45
+	mat_tire_ring.emission_enabled = true
+	mat_tire_ring.emission = Color(1.0, 0.82, 0.1)
+	mat_tire_ring.emission_energy_multiplier = 0.15
+	mat_brake_disc.albedo_color = COLOR_BRAKE_COLD
+	mat_brake_disc.metallic = 0.4
+	mat_brake_disc.roughness = 0.5
+	mat_brake_disc.emission = COLOR_BRAKE_HOT
+	mat_rain_light.albedo_color = COLOR_RAIN_LIGHT_OFF
+	mat_rain_light.emission = Color(1.0, 0.05, 0.03)
+	mat_ers.albedo_color = Color(0.08, 0.10, 0.14)
+	mat_ers.metallic = 0.5
+	mat_ers.roughness = 0.3
+	mat_ers.emission_enabled = true
+	mat_ers.emission = Color(0.3, 0.65, 1.0)
+	mat_ers.emission_energy_multiplier = 0.35
 
 
 func _build() -> void:
-	_body_root = Node3D.new()
-	_body_root.name = "Body"
-	add_child(_body_root)
+	chassis_root = _make_root(self, "chassis_root")
+	front_wing_root = _make_root(chassis_root, "front_wing_root")
+	rear_wing_root = _make_root(chassis_root, "rear_wing_root")
+	floor_root = _make_root(chassis_root, "floor_root")
+	effects_root = _make_root(chassis_root, "effects_root")
+	suspension_root = _make_root(self, "suspension_root")
+	wheels_root = _make_root(self, "wheels_root")
 
-	_add_mesh_instance(_body_root, _get_cached_mesh("body_primary"), _primary_material, true)
-	_add_mesh_instance(_body_root, _get_cached_mesh("body_secondary"), _secondary_material, true)
-	_add_mesh_instance(_body_root, _get_cached_mesh("body_carbon"), _carbon_material, true)
-	_add_mesh_instance(_body_root, _get_cached_mesh("helmet"), _helmet_material, false)
+	# --- Gövde ---
+	_add(chassis_root, "chassis_primary", mat_primary, true)
+	_add(chassis_root, "chassis_secondary", mat_secondary, false)
+	_add(chassis_root, "chassis_carbon", mat_carbon, true)
+	_add(chassis_root, "chassis_dark", mat_visor, false)
+	_add(chassis_root, "helmet", mat_helmet, false)
+	_mirror_left = _add(chassis_root, "mirror_left", mat_carbon, false, true)
+	_tcam = _add(chassis_root, "tcam", mat_secondary, false, true)
+	_chassis_tier = _add(chassis_root, "chassis_tier", mat_titanium, false, true)
+	_ers_strips.append(_add(chassis_root, "ers_strip_engine", mat_ers, false, true))
 
-	# DRS kanatçığı (arka kanat üst elemanı) — firar kenarındaki menteşe etrafında döner.
-	_drs_pivot = Node3D.new()
-	_drs_pivot.name = "DRSFlap"
-	_drs_pivot.position = Vector3(0.0, 1.13, 2.52)
-	_drs_pivot.rotation_degrees.x = DRS_CLOSED_ANGLE
-	_body_root.add_child(_drs_pivot)
-	_add_mesh_instance(_drs_pivot, _get_cached_mesh("drs_flap"), _secondary_material, false)
+	# --- Ön kanat ---
+	_add(front_wing_root, "fw_carbon", mat_carbon, true)
+	_add(front_wing_root, "fw_flap_secondary", mat_secondary, false)
+	_front_wing_tip_left = _add(front_wing_root, "fw_tip_left", mat_carbon, false)
+	_fw_tier = _add(front_wing_root, "fw_tier", mat_carbon, false, true)
+	_fw_edge = _add(front_wing_root, "fw_edge", mat_titanium, false, true)
 
-	# Arka LED lamba ve ince ERS/egzoz vurgusu.
-	_add_mesh_instance(_body_root, _get_cached_mesh("rain_light"), _rain_light_material, false)
-	_add_mesh_instance(_body_root, _get_cached_mesh("ers_glow"), _ers_material, false)
+	# --- Arka kanat + DRS ---
+	_add(rear_wing_root, "rw_carbon", mat_carbon, true)
+	_add(rear_wing_root, "rw_primary", mat_primary, false)
+	_rw_tier = _add(rear_wing_root, "rw_tier", mat_carbon, false, true)
+	_rw_edge = _add(rear_wing_root, "rw_edge", mat_titanium, false, true)
+	drs_flap_pivot = Node3D.new()
+	drs_flap_pivot.name = "drs_flap_pivot"
+	drs_flap_pivot.position = Vector3(0.0, 1.05, 2.47)
+	drs_flap_pivot.rotation_degrees.x = DRS_CLOSED_ANGLE
+	rear_wing_root.add_child(drs_flap_pivot)
+	_add(drs_flap_pivot, "drs_flap", mat_secondary, false)
 
-	# Tekerlekler: pivot (direksiyon) -> spinner (dönüş) -> lastik + jant + hamur şeridi.
-	var wheel_layout: Array[Dictionary] = [
-		{"x": -FRONT_TRACK_X, "z": FRONT_AXLE_Z, "front": true, "side": "L"},
-		{"x": FRONT_TRACK_X, "z": FRONT_AXLE_Z, "front": true, "side": "R"},
-		{"x": -REAR_TRACK_X, "z": REAR_AXLE_Z, "front": false, "side": "L"},
-		{"x": REAR_TRACK_X, "z": REAR_AXLE_Z, "front": false, "side": "R"},
+	# --- Taban / difüzör / arka LED / egzoz ---
+	_add(floor_root, "floor_carbon", mat_carbon, true)
+	_add(floor_root, "floor_primary", mat_primary, false)
+	_add(floor_root, "rain_light", mat_rain_light, false)
+	_add(floor_root, "exhaust", mat_titanium, false)
+	_add(floor_root, "ers_glow", mat_ers, false)
+	_ers_strips.append(_add(floor_root, "ers_strip_diffuser", mat_ers, false, true))
+
+	# --- Süspansiyon ---
+	_add(suspension_root, "suspension", mat_carbon, false, true)
+
+	# --- Tekerlekler: pivot (direksiyon) → spinner (dönüş) + sabit fren diski ---
+	var layout: Array[Dictionary] = [
+		{"x": -FRONT_TRACK_X, "z": FRONT_AXLE_Z, "front": true, "side": "L", "name": "front_left_pivot"},
+		{"x": FRONT_TRACK_X, "z": FRONT_AXLE_Z, "front": true, "side": "R", "name": "front_right_pivot"},
+		{"x": -REAR_TRACK_X, "z": REAR_AXLE_Z, "front": false, "side": "L", "name": "rear_left_pivot"},
+		{"x": REAR_TRACK_X, "z": REAR_AXLE_Z, "front": false, "side": "R", "name": "rear_right_pivot"},
 	]
-	for wheel: Dictionary in wheel_layout:
-		var is_front: bool = bool(wheel["front"])
-		var axle: String = "front" if is_front else "rear"
+	for wheel: Dictionary in layout:
+		var axle: String = "front" if bool(wheel["front"]) else "rear"
 		var side: String = String(wheel["side"])
 		var pivot: Node3D = Node3D.new()
+		pivot.name = String(wheel["name"])
 		pivot.position = Vector3(float(wheel["x"]), WHEEL_RADIUS, float(wheel["z"]))
-		add_child(pivot)
+		wheels_root.add_child(pivot)
 		var spinner: Node3D = Node3D.new()
+		spinner.name = "spinner"
 		pivot.add_child(spinner)
-		_add_mesh_instance(spinner, _get_cached_mesh("tire_" + axle), _tire_material, true)
-		_add_mesh_instance(spinner, _get_cached_mesh("rim_%s_%s" % [axle, side]), _rim_material, false)
-		_add_mesh_instance(spinner, _get_cached_mesh("ring_%s_%s" % [axle, side]), _compound_material, false)
+		_add(spinner, "tire_" + axle, mat_rubber, true)
+		_add(spinner, "ring_" + axle, mat_tire_ring, false)
+		_rim_instances.append(_add(spinner, "rim_%s_%s" % [axle, side], mat_rim, false))
+		_add(pivot, "brake_%s_%s" % [axle, side], mat_brake_disc, false, true)
 		_wheel_spinners.append(spinner)
-		if is_front:
-			_front_pivots.append(pivot)
+		if bool(wheel["front"]):
+			if side == "L":
+				front_left_pivot = pivot
+			else:
+				front_right_pivot = pivot
+
+	_build_sparks()
+	# Başlangıçta tier detayları gizli (apply_part_visual_tiers açar).
+	apply_part_visual_tiers({})
 
 
-func _add_mesh_instance(parent: Node3D, mesh: Mesh, material: Material, cast_shadow: bool) -> MeshInstance3D:
+func _make_root(parent: Node3D, root_name: String) -> Node3D:
+	var node: Node3D = Node3D.new()
+	node.name = root_name
+	parent.add_child(node)
+	return node
+
+
+func _add(parent: Node3D, key: String, material: Material, cast_shadow: bool, detail: bool = false) -> MeshInstance3D:
 	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.mesh = mesh
+	instance.name = key
+	instance.mesh = _get_cached_mesh(key)
 	instance.material_override = material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if detail:
+		instance.visibility_range_end = DETAIL_VISIBILITY_RANGE
 	parent.add_child(instance)
 	return instance
+
+
+func _build_sparks() -> void:
+	_sparks = GPUParticles3D.new()
+	_sparks.name = "titanium_sparks"
+	_sparks.amount = 28
+	_sparks.lifetime = 0.32
+	_sparks.one_shot = true
+	_sparks.explosiveness = 0.55
+	_sparks.local_coords = false
+	_sparks.emitting = false
+	_sparks.process_material = _spark_process
+	_sparks.draw_pass_1 = _spark_mesh
+	_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sparks.position = Vector3(0.0, 0.03, 1.55)
+	_sparks.visibility_aabb = AABB(Vector3(-3.0, -1.0, -3.0), Vector3(6.0, 3.0, 9.0))
+	_sparks.visible = false
+	effects_root.add_child(_sparks)
+
+
+static func _part_of(parts: Dictionary, part_type: int) -> Dictionary:
+	var value: Variant = parts.get(part_type, parts.get(str(part_type), {}))
+	return value if value is Dictionary else {}
+
+
+## Parça Seviye 5+ veya Epik+ mı (garaj hologramı ve araç detayları aynı kuralı kullanır).
+static func is_part_tier(part: Dictionary) -> bool:
+	return _is_tier(part)
+
+
+static func _is_tier(part: Dictionary) -> bool:
+	if part.is_empty():
+		return false
+	return int(part.get("level", 1)) >= TIER_LEVEL or int(part.get("rarity", 0)) >= GameConstants.Rarity.EPIC
+
+
+static func _accent_for(part: Dictionary) -> StandardMaterial3D:
+	return mat_gold_accent if int(part.get("rarity", 0)) >= GameConstants.Rarity.LEGENDARY else mat_titanium
+
+
+func _apply_brake_glow(temp: float) -> void:
+	if absf(temp - _brake_shown) < 0.03:
+		return
+	_brake_shown = temp
+	mat_brake_disc.albedo_color = COLOR_BRAKE_COLD.lerp(Color(0.55, 0.18, 0.06), temp)
+	mat_brake_disc.emission_enabled = temp > 0.08
+	mat_brake_disc.emission_energy_multiplier = temp * temp * 3.2
 
 
 func _set_rain_light(state: int) -> void:
@@ -194,43 +452,140 @@ func _set_rain_light(state: int) -> void:
 	_rain_light_state = state
 	match state:
 		0:
-			_rain_light_material.albedo_color = COLOR_RAIN_LIGHT_OFF
-			_rain_light_material.emission_enabled = false
+			mat_rain_light.albedo_color = COLOR_RAIN_LIGHT_OFF
+			mat_rain_light.emission_enabled = false
 		1:
-			_rain_light_material.albedo_color = COLOR_RAIN_LIGHT_ON
-			_rain_light_material.emission_enabled = true
-			_rain_light_material.emission_energy_multiplier = 2.5
+			mat_rain_light.albedo_color = COLOR_RAIN_LIGHT_ON
+			mat_rain_light.emission_enabled = true
+			mat_rain_light.emission_energy_multiplier = 2.5
 		_:
-			_rain_light_material.albedo_color = COLOR_RAIN_LIGHT_ON
-			_rain_light_material.emission_enabled = true
-			_rain_light_material.emission_energy_multiplier = 4.0
+			mat_rain_light.albedo_color = COLOR_RAIN_LIGHT_ON
+			mat_rain_light.emission_enabled = true
+			mat_rain_light.emission_energy_multiplier = 4.0
 
 
 func _set_ers_glow(state: int) -> void:
 	if state == _ers_state:
 		return
 	_ers_state = state
-	_ers_material.emission_enabled = state == 1
-	_ers_material.emission_energy_multiplier = 1.4
+	mat_ers.emission_energy_multiplier = 2.2 if state == 1 else 0.35
 
 
 # ==============================================================================
-# PAYLAŞILAN MESH'LER (statik önbellek)
+# GARAJ HOLOGRAMI — tek parça önizleme modeli (Aşama 16 görsel paket)
+# ==============================================================================
+## Parça türünün 3D modelini (aynı paylaşımlı mesh'lerle) ayrı bir düğüm olarak üretir.
+## primary / secondary: hologram veya livery renkleri.
+static func build_part_preview(part_type: int, primary: Color, secondary: Color, accent_tier: bool = false) -> Node3D:
+	_ensure_shared_resources()
+	var root: Node3D = Node3D.new()
+	root.name = "PartPreview"
+	var prim: StandardMaterial3D = StandardMaterial3D.new()
+	prim.albedo_color = primary
+	prim.metallic = 0.4
+	prim.roughness = 0.22
+	prim.clearcoat_enabled = true
+	prim.clearcoat = 0.8
+	var sec: StandardMaterial3D = StandardMaterial3D.new()
+	sec.albedo_color = secondary
+	sec.metallic = 0.3
+	sec.roughness = 0.28
+	var ring: StandardMaterial3D = StandardMaterial3D.new()
+	ring.albedo_color = Color(1.0, 0.82, 0.1)
+	ring.emission_enabled = true
+	ring.emission = Color(1.0, 0.82, 0.1)
+	ring.emission_energy_multiplier = 0.3
+	var ers: StandardMaterial3D = StandardMaterial3D.new()
+	ers.albedo_color = Color(0.08, 0.1, 0.14)
+	ers.emission_enabled = true
+	ers.emission = Color(0.3, 0.65, 1.0)
+	ers.emission_energy_multiplier = 2.0
+	var pieces: Array = []   # [mesh_key, material, offset]
+	match part_type:
+		GameConstants.PartType.TIRE:
+			pieces = [["tire_rear", mat_rubber, Vector3.ZERO], ["ring_rear", ring, Vector3.ZERO], ["rim_rear_R", mat_rim_premium if accent_tier else mat_rim, Vector3.ZERO],
+				["brake_rear_R", mat_titanium, Vector3.ZERO]]
+		GameConstants.PartType.FRONT_WING:
+			pieces = [["fw_carbon", mat_carbon, Vector3(0, 0, 2.48)], ["fw_flap_secondary", sec, Vector3(0, 0, 2.48)], ["fw_tip_left", mat_carbon, Vector3(0, 0, 2.48)]]
+			if accent_tier:
+				pieces.append(["fw_tier", mat_carbon, Vector3(0, 0, 2.48)])
+				pieces.append(["fw_edge", mat_titanium, Vector3(0, 0, 2.48)])
+		GameConstants.PartType.REAR_WING:
+			pieces = [["rw_carbon", mat_carbon, Vector3(0, -0.55, -2.3)], ["rw_primary", prim, Vector3(0, -0.55, -2.3)], ["drs_flap_static", sec, Vector3(0, -0.55, -2.3)]]
+			if accent_tier:
+				pieces.append(["rw_tier", mat_carbon, Vector3(0, -0.55, -2.3)])
+				pieces.append(["rw_edge", mat_titanium, Vector3(0, -0.55, -2.3)])
+		GameConstants.PartType.ENGINE:
+			pieces = [["engine_block", mat_titanium, Vector3.ZERO], ["engine_carbon", mat_carbon, Vector3.ZERO], ["exhaust", mat_titanium, Vector3(0, -0.4, -1.9)]]
+		GameConstants.PartType.CHASSIS:
+			pieces = [["chassis_primary", prim, Vector3(0, -0.4, 0.3)], ["chassis_secondary", sec, Vector3(0, -0.4, 0.3)], ["chassis_carbon", mat_carbon, Vector3(0, -0.4, 0.3)],
+				["chassis_dark", mat_visor, Vector3(0, -0.4, 0.3)], ["floor_carbon", mat_carbon, Vector3(0, -0.4, 0.3)]]
+			if accent_tier:
+				pieces.append(["chassis_tier", mat_titanium, Vector3(0, -0.4, 0.3)])
+		GameConstants.PartType.ERS:
+			pieces = [["ers_battery", mat_carbon, Vector3.ZERO], ["ers_cells", ers, Vector3.ZERO]]
+	for piece: Array in pieces:
+		var instance: MeshInstance3D = MeshInstance3D.new()
+		instance.mesh = _get_cached_mesh(String(piece[0]))
+		instance.material_override = piece[1]
+		instance.position = piece[2]
+		root.add_child(instance)
+	return root
+
+
+# ==============================================================================
+# PAYLAŞILAN KAYNAKLAR (statik önbellek)
 # ==============================================================================
 static func _ensure_shared_resources() -> void:
-	if _carbon_material != null:
+	if mat_carbon != null:
 		return
-	_carbon_material = StandardMaterial3D.new()
-	_carbon_material.albedo_color = COLOR_CARBON
-	_carbon_material.roughness = 0.55
-	_carbon_material.metallic = 0.3
-	_tire_material = StandardMaterial3D.new()
-	_tire_material.albedo_color = COLOR_TIRE
-	_tire_material.roughness = 0.9
-	_rim_material = StandardMaterial3D.new()
-	_rim_material.albedo_color = COLOR_RIM
-	_rim_material.roughness = 0.35
-	_rim_material.metallic = 0.7
+	mat_carbon = StandardMaterial3D.new()
+	mat_carbon.albedo_color = COLOR_CARBON
+	mat_carbon.metallic = 0.15
+	mat_carbon.roughness = 0.48
+	mat_rubber = StandardMaterial3D.new()
+	mat_rubber.albedo_color = COLOR_RUBBER
+	mat_rubber.roughness = 0.88
+	mat_rim = StandardMaterial3D.new()
+	mat_rim.albedo_color = COLOR_RIM
+	mat_rim.metallic = 0.65
+	mat_rim.roughness = 0.32
+	mat_rim_premium = StandardMaterial3D.new()
+	mat_rim_premium.albedo_color = Color(0.46, 0.48, 0.52)
+	mat_rim_premium.metallic = 0.85
+	mat_rim_premium.roughness = 0.18
+	mat_visor = StandardMaterial3D.new()
+	mat_visor.albedo_color = Color(0.02, 0.02, 0.025)
+	mat_visor.metallic = 0.6
+	mat_visor.roughness = 0.08
+	mat_titanium = StandardMaterial3D.new()
+	mat_titanium.albedo_color = Color(0.62, 0.64, 0.68)
+	mat_titanium.metallic = 0.9
+	mat_titanium.roughness = 0.22
+	mat_gold_accent = StandardMaterial3D.new()
+	mat_gold_accent.albedo_color = Color(0.85, 0.66, 0.24)
+	mat_gold_accent.metallic = 0.9
+	mat_gold_accent.roughness = 0.2
+
+	_spark_process = ParticleProcessMaterial.new()
+	_spark_process.direction = Vector3(0.0, 0.35, 1.0)
+	_spark_process.spread = 22.0
+	_spark_process.initial_velocity_min = 5.0
+	_spark_process.initial_velocity_max = 12.0
+	_spark_process.gravity = Vector3(0.0, -9.8, 0.0)
+	_spark_process.scale_min = 0.6
+	_spark_process.scale_max = 1.2
+	_spark_process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	_spark_process.emission_box_extents = Vector3(0.45, 0.01, 0.2)
+	var spark_material: StandardMaterial3D = StandardMaterial3D.new()
+	spark_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spark_material.albedo_color = Color(1.0, 0.72, 0.28)
+	spark_material.emission_enabled = true
+	spark_material.emission = Color(1.0, 0.55, 0.12)
+	spark_material.emission_energy_multiplier = 4.0
+	_spark_mesh = BoxMesh.new()
+	_spark_mesh.size = Vector3(0.012, 0.012, 0.075)
+	_spark_mesh.material = spark_material
 
 
 static func _get_cached_mesh(key: String) -> Mesh:
@@ -243,90 +598,220 @@ static func _create_mesh(key: String) -> Mesh:
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	match key:
-		"body_primary":
-			# Monokok (şasi) ve kokpit çevresi
-			_box(st, Vector3(0.62, 0.38, 2.1), Vector3(0.0, 0.36, -0.55))
-			# Burun konisi (dar uç ileri)
-			_cylinder(st, 0.07, 0.22, 1.05, 10, Vector3(0.0, 0.29, -2.08), Vector3(-90.0, 0.0, 0.0))
-			# Yan sidepod'lar
-			_box(st, Vector3(0.42, 0.34, 1.45), Vector3(-0.55, 0.30, 0.15))
-			_box(st, Vector3(0.42, 0.34, 1.45), Vector3(0.55, 0.30, 0.15))
-			# Motor kapağı ve daralan arka bölüm
-			_box(st, Vector3(0.46, 0.36, 1.4), Vector3(0.0, 0.56, 0.75))
-			_box(st, Vector3(0.30, 0.26, 0.6), Vector3(0.0, 0.45, 1.65))
-			# Hava girişi (airbox)
-			_box(st, Vector3(0.30, 0.26, 0.36), Vector3(0.0, 0.86, 0.08))
-			# Ön kanat flap'i
-			_box(st, Vector3(1.6, 0.035, 0.18), Vector3(0.0, 0.17, -2.33), Vector3(14.0, 0.0, 0.0))
-			# Aynalar
-			_box(st, Vector3(0.14, 0.06, 0.05), Vector3(-0.42, 0.66, -0.78))
-			_box(st, Vector3(0.14, 0.06, 0.05), Vector3(0.42, 0.66, -0.78))
-		"body_secondary":
-			# Ön kanat ana plakası (geniş)
-			_box(st, Vector3(1.85, 0.04, 0.42), Vector3(0.0, 0.10, -2.5))
-			# Arka kanat ana plakası
-			_box(st, Vector3(0.98, 0.045, 0.30), Vector3(0.0, 0.93, 2.30), Vector3(-8.0, 0.0, 0.0))
-			# Köpekbalığı yüzgeci ve T-kamera
-			_box(st, Vector3(0.03, 0.28, 0.9), Vector3(0.0, 0.86, 1.05))
-			_box(st, Vector3(0.18, 0.04, 0.06), Vector3(0.0, 1.01, 0.02))
-			# Burun ucu ve sidepod şeritleri
-			_box(st, Vector3(0.15, 0.05, 0.12), Vector3(0.0, 0.27, -2.58))
-			_box(st, Vector3(0.43, 0.05, 1.2), Vector3(-0.55, 0.48, 0.2))
-			_box(st, Vector3(0.43, 0.05, 1.2), Vector3(0.55, 0.48, 0.2))
-		"body_carbon":
-			# Zemin (floor) ve difüzör
-			_box(st, Vector3(1.45, 0.05, 3.4), Vector3(0.0, 0.07, 0.15))
-			_box(st, Vector3(1.0, 0.18, 0.35), Vector3(0.0, 0.17, 2.25), Vector3(-15.0, 0.0, 0.0))
-			# Ön kanat uç plakaları
-			_box(st, Vector3(0.03, 0.22, 0.5), Vector3(-0.93, 0.15, -2.48))
-			_box(st, Vector3(0.03, 0.22, 0.5), Vector3(0.93, 0.15, -2.48))
-			# Arka kanat uç plakaları, kuğu boynu ve beam wing
-			_box(st, Vector3(0.03, 0.62, 0.62), Vector3(-0.5, 0.80, 2.32))
-			_box(st, Vector3(0.03, 0.62, 0.62), Vector3(0.5, 0.80, 2.32))
-			_box(st, Vector3(0.04, 0.42, 0.08), Vector3(0.0, 0.63, 2.18))
-			_box(st, Vector3(0.9, 0.03, 0.18), Vector3(0.0, 0.5, 2.42))
-			# Arka çarpışma yapısı
-			_box(st, Vector3(0.22, 0.18, 0.5), Vector3(0.0, 0.40, 2.15))
-			# Kokpit açıklığı ve sidepod girişleri
-			_box(st, Vector3(0.46, 0.03, 0.75), Vector3(0.0, 0.555, -0.45))
-			_box(st, Vector3(0.36, 0.24, 0.04), Vector3(-0.55, 0.33, -0.58))
-			_box(st, Vector3(0.36, 0.24, 0.04), Vector3(0.55, 0.33, -0.58))
-			_box(st, Vector3(0.22, 0.16, 0.04), Vector3(0.0, 0.88, -0.11))
-			# Halo (orta direk + yan kollar + arka bağlantı)
-			_box(st, Vector3(0.05, 0.26, 0.05), Vector3(0.0, 0.68, -0.86), Vector3(-22.0, 0.0, 0.0))
-			_box(st, Vector3(0.04, 0.04, 0.66), Vector3(-0.22, 0.80, -0.45), Vector3(0.0, -8.0, 0.0))
-			_box(st, Vector3(0.04, 0.04, 0.66), Vector3(0.22, 0.80, -0.45), Vector3(0.0, 8.0, 0.0))
-			_box(st, Vector3(0.48, 0.04, 0.04), Vector3(0.0, 0.79, -0.13))
-			_box(st, Vector3(0.10, 0.04, 0.10), Vector3(0.0, 0.81, -0.78))
-			# Süspansiyon kolları
+		# ------------------------------------------------------------------ GÖVDE
+		"chassis_primary":
+			# Modern burun konisi: öne incelir ve aşağı eğimlidir.
+			_taper(st, -2.42, -1.35, 0.13, 0.34, 0.20, 0.29, 0.30, 0.55)
+			# Monokok ön bölüm → kokpit
+			_taper(st, -1.35, -0.38, 0.34, 0.64, 0.30, 0.55, 0.22, 0.66)
+			_box(st, Vector3(0.64, 0.44, 0.44), Vector3(0.0, 0.44, -0.16))
+			# Coke-bottle motor kapağı (arkaya doğru daralır ve alçalır)
+			_taper(st, 0.06, 1.90, 0.60, 0.24, 0.22, 0.80, 0.30, 0.50)
+			# Airbox / roll hoop gövdesi
+			_taper(st, -0.04, 0.42, 0.30, 0.22, 0.66, 0.98, 0.70, 0.90)
+			# Undercut sidepod'lar: önde yüksek alt kenar (undercut), arkaya doğru içe daralan bel.
 			for side: float in [-1.0, 1.0]:
-				_box(st, Vector3(0.62, 0.025, 0.04), Vector3(side * 0.47, 0.40, FRONT_AXLE_Z + 0.05))
-				_box(st, Vector3(0.62, 0.025, 0.04), Vector3(side * 0.47, 0.30, FRONT_AXLE_Z - 0.08))
-				_box(st, Vector3(0.52, 0.025, 0.04), Vector3(side * 0.50, 0.42, REAR_AXLE_Z - 0.05))
-				_box(st, Vector3(0.52, 0.025, 0.04), Vector3(side * 0.50, 0.30, REAR_AXLE_Z + 0.08))
-			# Kask vizörü ve ince egzoz
-			_box(st, Vector3(0.20, 0.05, 0.03), Vector3(0.0, 0.715, -0.435))
-			_cylinder(st, 0.05, 0.05, 0.16, 8, Vector3(0.0, 0.50, 1.97), Vector3(90.0, 0.0, 0.0))
+				_hexa(st, [
+					Vector3(side * 0.33, 0.27, -0.64), Vector3(side * 0.76, 0.27, -0.64), Vector3(side * 0.76, 0.58, -0.64), Vector3(side * 0.33, 0.58, -0.64),
+					Vector3(side * 0.28, 0.17, 1.30), Vector3(side * 0.46, 0.17, 1.30), Vector3(side * 0.46, 0.40, 1.30), Vector3(side * 0.28, 0.40, 1.30)])
+				# Undercut altındaki içe çekik alt panel
+				_hexa(st, [
+					Vector3(side * 0.30, 0.09, -0.40), Vector3(side * 0.58, 0.09, -0.40), Vector3(side * 0.62, 0.27, -0.56), Vector3(side * 0.30, 0.27, -0.56),
+					Vector3(side * 0.28, 0.09, 0.60), Vector3(side * 0.56, 0.09, 0.60), Vector3(side * 0.60, 0.22, 0.60), Vector3(side * 0.28, 0.22, 0.60)])
+		"chassis_secondary":
+			# Burun ucu, sidepod üst şeritleri ve köpekbalığı yüzgeci
+			_box(st, Vector3(0.14, 0.05, 0.14), Vector3(0.0, 0.26, -2.40))
+			_box(st, Vector3(0.36, 0.02, 0.30), Vector3(0.0, 0.47, -1.55), Vector3(10.0, 0.0, 0.0))
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.30, 0.02, 1.10), Vector3(side * 0.52, 0.56, -0.05), Vector3(5.0, 0.0, 0.0))
+			_hexa(st, [
+				Vector3(-0.012, 0.66, 0.45), Vector3(0.012, 0.66, 0.45), Vector3(0.012, 0.92, 0.55), Vector3(-0.012, 0.92, 0.55),
+				Vector3(-0.012, 0.52, 1.70), Vector3(0.012, 0.52, 1.70), Vector3(0.012, 0.66, 1.70), Vector3(-0.012, 0.66, 1.70)])
+		"chassis_carbon":
+			# Kokpit kenarı ve direksiyon silueti
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.05, 0.05, 0.72), Vector3(side * 0.27, 0.665, -0.52))
+			_box(st, Vector3(0.56, 0.05, 0.05), Vector3(0.0, 0.665, -0.88))
+			_box(st, Vector3(0.24, 0.10, 0.03), Vector3(0.0, 0.64, -0.74), Vector3(-25.0, 0.0, 0.0))
+			# 3 kollu Halo: ön dikme + iki yan kol + arka bağlantılar
+			_beam(st, Vector3(0.0, 0.62, -0.98), Vector3(0.0, 0.87, -0.80), 0.024)
+			for side: float in [-1.0, 1.0]:
+				var a: Vector3 = Vector3(0.0, 0.87, -0.80)
+				var b: Vector3 = Vector3(side * 0.17, 0.885, -0.66)
+				var c: Vector3 = Vector3(side * 0.25, 0.875, -0.44)
+				var d: Vector3 = Vector3(side * 0.26, 0.82, -0.22)
+				var e: Vector3 = Vector3(side * 0.28, 0.66, -0.15)
+				_beam(st, a, b, 0.022)
+				_beam(st, b, c, 0.022)
+				_beam(st, c, d, 0.022)
+				_beam(st, d, e, 0.022)
+			# Sağ ayna (sol ayna hasar için ayrı mesh)
+			_beam(st, Vector3(0.30, 0.62, -0.84), Vector3(0.43, 0.70, -0.88), 0.012)
+			_box(st, Vector3(0.16, 0.07, 0.04), Vector3(0.48, 0.71, -0.89))
+			# Roll hoop üst kenarı ve airbox çevresi
+			_box(st, Vector3(0.26, 0.04, 0.24), Vector3(0.0, 0.985, 0.14))
+			# Sidepod ön ağız çerçeveleri
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.585, -0.645))
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.265, -0.645))
+		"chassis_dark":
+			# Sidepod soğutma girişleri (iç boşluk), airbox ağzı ve kask vizörü
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.40, 0.27, 0.03), Vector3(side * 0.545, 0.425, -0.65))
+			_box(st, Vector3(0.20, 0.15, 0.03), Vector3(0.0, 0.84, -0.05))
+			_box(st, Vector3(0.20, 0.055, 0.03), Vector3(0.0, 0.735, -0.575))
 		"helmet":
-			_sphere(st, 0.135, Vector3(0.0, 0.70, -0.32))
+			_sphere(st, 0.135, Vector3(0.0, 0.72, -0.46))
+		"mirror_left":
+			_beam(st, Vector3(-0.30, 0.62, -0.84), Vector3(-0.43, 0.70, -0.88), 0.012)
+			_box(st, Vector3(0.16, 0.07, 0.04), Vector3(-0.48, 0.71, -0.89))
+		"tcam":
+			_box(st, Vector3(0.17, 0.045, 0.07), Vector3(0.0, 1.035, 0.16))
+		"chassis_tier":
+			# Sidepod üzerinde ince titanyum aero kenarları + küçük dikey vane'ler
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.012, 0.012, 1.0), Vector3(side * 0.69, 0.50, 0.0), Vector3(5.0, side * 4.0, 0.0))
+				_box(st, Vector3(0.012, 0.16, 0.18), Vector3(side * 0.80, 0.34, -0.80))
+				_box(st, Vector3(0.012, 0.12, 0.14), Vector3(side * 0.84, 0.30, -0.98))
+		"ers_strip_engine":
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.016, 0.016, 1.3), Vector3(side * 0.21, 0.66, 0.95), Vector3(9.0, side * -5.5, 0.0))
+		# -------------------------------------------------------------- ÖN KANAT
+		"fw_carbon":
+			# Öne ok şeklinde iki yarım ana plaka
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.95, 0.03, 0.36), Vector3(side * 0.47, 0.10, -2.50), Vector3(0.0, side * -5.0, 0.0))
+			# 1. flap (karbon)
+			_box(st, Vector3(1.74, 0.024, 0.15), Vector3(0.0, 0.155, -2.36), Vector3(-16.0, 0.0, 0.0))
+			# Sağ uç plakası + diveplane (sol taraf ayrı mesh)
+			_box(st, Vector3(0.025, 0.24, 0.52), Vector3(0.93, 0.17, -2.44), Vector3(0.0, -4.0, 0.0))
+			_box(st, Vector3(0.12, 0.014, 0.10), Vector3(0.98, 0.21, -2.52), Vector3(0.0, 0.0, -20.0))
+			# Burun altı çift pylon
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.025, 0.12, 0.14), Vector3(side * 0.06, 0.16, -2.32))
+		"fw_flap_secondary":
+			_box(st, Vector3(1.70, 0.022, 0.13), Vector3(0.0, 0.215, -2.27), Vector3(-28.0, 0.0, 0.0))
+		"fw_tip_left":
+			_box(st, Vector3(0.025, 0.24, 0.52), Vector3(-0.93, 0.17, -2.44), Vector3(0.0, 4.0, 0.0))
+			_box(st, Vector3(0.12, 0.014, 0.10), Vector3(-0.98, 0.21, -2.52), Vector3(0.0, 0.0, 20.0))
+		"fw_tier":
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.14, 0.012, 0.09), Vector3(side * 0.85, 0.295, -2.40), Vector3(-12.0, 0.0, 0.0))
+				_box(st, Vector3(0.10, 0.012, 0.08), Vector3(side * 0.99, 0.13, -2.36), Vector3(0.0, 0.0, side * -28.0))
+		"fw_edge":
+			_box(st, Vector3(1.86, 0.008, 0.014), Vector3(0.0, 0.118, -2.69))
+		# ------------------------------------------------------------- ARKA KANAT
+		"rw_carbon":
+			# Çift kuğu boynu dikmesi (ana plakanın üstünden bağlanır)
+			for side: float in [-1.0, 1.0]:
+				_beam(st, Vector3(side * 0.06, 0.48, 2.15), Vector3(side * 0.06, 0.88, 2.18), 0.018)
+				_beam(st, Vector3(side * 0.06, 0.88, 2.18), Vector3(side * 0.06, 1.0, 2.30), 0.018)
+				_beam(st, Vector3(side * 0.06, 1.0, 2.30), Vector3(side * 0.06, 0.955, 2.34), 0.018)
+			# Beam wing, ana plaka, endplate'ler, DRS aktüatörü
+			_box(st, Vector3(0.86, 0.022, 0.14), Vector3(0.0, 0.52, 2.36), Vector3(-10.0, 0.0, 0.0))
+			_box(st, Vector3(0.96, 0.035, 0.30), Vector3(0.0, 0.92, 2.30), Vector3(-8.0, 0.0, 0.0))
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.025, 0.46, 0.66), Vector3(side * 0.49, 0.74, 2.32))
+				# Kesikli endplate: alt bölüm öne doğru kısa
+				_box(st, Vector3(0.025, 0.12, 0.42), Vector3(side * 0.49, 0.46, 2.42))
+			_box(st, Vector3(0.05, 0.09, 0.05), Vector3(0.0, 0.99, 2.38))
+		"rw_primary":
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.03, 0.20, 0.66), Vector3(side * 0.49, 1.07, 2.32))
+		"rw_tier":
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.12, 0.012, 0.14), Vector3(side * 0.43, 1.18, 2.30), Vector3(-6.0, 0.0, 0.0))
+				_box(st, Vector3(0.012, 0.10, 0.20), Vector3(side * 0.515, 0.62, 2.40))
+		"rw_edge":
+			_box(st, Vector3(0.96, 0.008, 0.014), Vector3(0.0, 0.945, 2.445))
 		"drs_flap":
-			# Menteşe firar kenarında; kanatçık ileri doğru uzanır.
-			_box(st, Vector3(0.98, 0.035, 0.26), Vector3(0.0, 0.0, -0.13))
+			# Menteşe firar kenarında; kanatçık ileri (-Z) uzanır.
+			_box(st, Vector3(0.94, 0.03, 0.24), Vector3(0.0, 0.0, -0.12))
+		"drs_flap_static":
+			_box(st, Vector3(0.94, 0.03, 0.24), Vector3(0.0, 1.11, 2.37), Vector3(-30.0, 0.0, 0.0))
+		# --------------------------------------------------- TABAN / DİFÜZÖR / LED
+		"floor_carbon":
+			_box(st, Vector3(1.40, 0.03, 3.20), Vector3(0.0, 0.075, 0.40))
+			# Ön kenar aero çitleri (floor fences)
+			for x: float in [-0.62, -0.46, 0.46, 0.62]:
+				_box(st, Vector3(0.012, 0.08, 0.30), Vector3(x, 0.12, -1.05), Vector3(0.0, signf(x) * 6.0, 0.0))
+			# Çok kanallı difüzör: yukarı açılı tavan + 4 dikey kanatçık + yan duvarlar
+			_box(st, Vector3(1.02, 0.025, 0.72), Vector3(0.0, 0.20, 2.04), Vector3(-20.0, 0.0, 0.0))
+			for x: float in [-0.33, -0.11, 0.11, 0.33]:
+				_box(st, Vector3(0.018, 0.20, 0.66), Vector3(x, 0.13, 2.04), Vector3(-20.0, 0.0, 0.0))
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.025, 0.26, 0.72), Vector3(side * 0.51, 0.16, 2.04), Vector3(-20.0, 0.0, 0.0))
+			# Arka kaza yapısı (crash structure)
+			_taper(st, 1.88, 2.40, 0.24, 0.16, 0.32, 0.52, 0.34, 0.48)
+		"floor_primary":
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.025, 0.035, 2.80), Vector3(side * 0.70, 0.095, 0.30))
 		"rain_light":
-			_box(st, Vector3(0.12, 0.07, 0.03), Vector3(0.0, 0.40, 2.415))
+			_box(st, Vector3(0.06, 0.13, 0.03), Vector3(0.0, 0.40, 2.415))
+		"exhaust":
+			_cylinder(st, 0.045, 0.05, 0.16, 16, Vector3(0.0, 0.535, 2.20), Vector3(90.0, 0.0, 0.0))
 		"ers_glow":
-			_cylinder(st, 0.032, 0.032, 0.02, 8, Vector3(0.0, 0.50, 2.06), Vector3(90.0, 0.0, 0.0))
+			_cylinder(st, 0.028, 0.028, 0.02, 12, Vector3(0.0, 0.535, 2.285), Vector3(90.0, 0.0, 0.0))
+		"ers_strip_diffuser":
+			_box(st, Vector3(0.98, 0.014, 0.02), Vector3(0.0, 0.33, 2.38))
+		# --------------------------------------------------------- SÜSPANSİYON
+		"suspension":
+			for side: float in [-1.0, 1.0]:
+				var fh: float = side * (FRONT_TRACK_X - FRONT_TIRE_WIDTH * 0.5 - 0.05)
+				var rh: float = side * (REAR_TRACK_X - REAR_TIRE_WIDTH * 0.5 - 0.05)
+				# Ön: üst + alt salıncak (V), direksiyon rotu, push-rod
+				_beam(st, Vector3(side * 0.17, 0.50, -1.55), Vector3(fh, 0.47, -1.75), 0.014)
+				_beam(st, Vector3(side * 0.17, 0.50, -1.95), Vector3(fh, 0.47, -1.75), 0.014)
+				_beam(st, Vector3(side * 0.17, 0.27, -1.50), Vector3(fh, 0.24, -1.75), 0.014)
+				_beam(st, Vector3(side * 0.17, 0.27, -2.00), Vector3(fh, 0.24, -1.75), 0.014)
+				_beam(st, Vector3(side * 0.17, 0.38, -1.86), Vector3(fh, 0.36, -1.87), 0.011)
+				_beam(st, Vector3(fh * 0.97, 0.26, -1.72), Vector3(side * 0.20, 0.52, -1.62), 0.011)
+				# Arka: üst + alt salıncak, toe link
+				_beam(st, Vector3(side * 0.15, 0.50, 1.65), Vector3(rh, 0.48, 1.85), 0.014)
+				_beam(st, Vector3(side * 0.15, 0.50, 2.02), Vector3(rh, 0.48, 1.85), 0.014)
+				_beam(st, Vector3(side * 0.15, 0.24, 1.60), Vector3(rh, 0.22, 1.85), 0.014)
+				_beam(st, Vector3(side * 0.15, 0.24, 2.06), Vector3(rh, 0.22, 1.85), 0.014)
+				_beam(st, Vector3(side * 0.15, 0.36, 2.02), Vector3(rh, 0.36, 1.98), 0.011)
+				# Göbek (upright) blokları
+				_box(st, Vector3(0.05, 0.26, 0.10), Vector3(fh, 0.36, -1.75))
+				_box(st, Vector3(0.05, 0.28, 0.10), Vector3(rh, 0.36, 1.85))
+		# --------------------------------------------------------- TEKERLEKLER
 		"tire_front":
-			_cylinder(st, WHEEL_RADIUS, WHEEL_RADIUS, FRONT_TIRE_WIDTH, 18, Vector3.ZERO, Vector3(0.0, 0.0, 90.0))
+			_cylinder(st, WHEEL_RADIUS, WHEEL_RADIUS, FRONT_TIRE_WIDTH, 24, Vector3.ZERO, Vector3(0.0, 0.0, 90.0))
 		"tire_rear":
-			_cylinder(st, WHEEL_RADIUS, WHEEL_RADIUS, REAR_TIRE_WIDTH, 18, Vector3.ZERO, Vector3(0.0, 0.0, 90.0))
+			_cylinder(st, WHEEL_RADIUS, WHEEL_RADIUS, REAR_TIRE_WIDTH, 24, Vector3.ZERO, Vector3(0.0, 0.0, 90.0))
+		"ring_front", "ring_rear":
+			# İç + dış yanakta hamur şeridi halkası + renkli bijon somunu (dış yüz).
+			var width: float = FRONT_TIRE_WIDTH if key == "ring_front" else REAR_TIRE_WIDTH
+			var face: float = width * 0.5
+			for outward: float in [-1.0, 1.0]:
+				_cylinder(st, 0.315, 0.315, 0.012, 24, Vector3(outward * (face + 0.003), 0.0, 0.0), Vector3(0.0, 0.0, 90.0))
+				_cylinder(st, 0.048, 0.048, 0.05, 16, Vector3(outward * (face + 0.034), 0.0, 0.0), Vector3(0.0, 0.0, 90.0))
+		"engine_block":
+			# Garaj hologramı: V6 turbo hibrit güç ünitesi
+			_box(st, Vector3(0.50, 0.40, 0.80), Vector3(0.0, 0.0, 0.0))
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.20, 0.22, 0.74), Vector3(side * 0.24, 0.24, 0.0), Vector3(0.0, 0.0, side * -30.0))
+				for i: int in range(3):
+					_cylinder(st, 0.045, 0.045, 0.24, 16, Vector3(side * 0.36, 0.08, -0.25 + 0.25 * float(i)), Vector3(0.0, 0.0, 90.0))
+			_cylinder(st, 0.14, 0.14, 0.22, 20, Vector3(0.0, 0.10, 0.52), Vector3(90.0, 0.0, 0.0))
+		"engine_carbon":
+			_box(st, Vector3(0.58, 0.06, 0.88), Vector3(0.0, -0.23, 0.0))
+			_box(st, Vector3(0.34, 0.12, 0.30), Vector3(0.0, 0.40, -0.10))
+		"ers_battery":
+			_box(st, Vector3(0.70, 0.18, 0.46), Vector3.ZERO)
+			_box(st, Vector3(0.18, 0.14, 0.18), Vector3(0.0, 0.16, 0.10))
+		"ers_cells":
+			for i: int in range(5):
+				_box(st, Vector3(0.10, 0.03, 0.40), Vector3(-0.26 + 0.13 * float(i), 0.105, 0.0))
+			_cylinder(st, 0.05, 0.05, 0.12, 16, Vector3(0.0, 0.26, 0.10), Vector3.ZERO)
 		_:
 			_create_wheel_detail(st, key)
 	return st.commit()
 
 
-## "rim_front_L", "ring_rear_R" gibi anahtarlar: jant diski + göbek + dönüşü gösteren kol,
-## veya jant kenarındaki lastik hamuru renk halkası. Dış yüze yerleşir.
+## "rim_front_L" (dış yüz aero jant kapağı + dönüşü gösteren kol + iç yüz koyu disk) veya
+## "brake_rear_R" (göbeğin iç tarafındaki sabit karbon fren diski).
 static func _create_wheel_detail(st: SurfaceTool, key: String) -> void:
 	var parts: PackedStringArray = key.split("_")
 	if parts.size() < 3:
@@ -336,14 +821,20 @@ static func _create_wheel_detail(st: SurfaceTool, key: String) -> void:
 	var outward: float = -1.0 if parts[2] == "L" else 1.0
 	var face: float = width * 0.5
 	var axis_rot: Vector3 = Vector3(0.0, 0.0, 90.0)
-	if parts[0] == "ring":
-		_cylinder(st, 0.30, 0.30, 0.012, 20, Vector3(outward * (face + 0.003), 0.0, 0.0), axis_rot)
+	if parts[0] == "rim":
+		_cylinder(st, 0.25, 0.25, 0.014, 24, Vector3(outward * (face + 0.010), 0.0, 0.0), axis_rot)
+		_box(st, Vector3(0.012, 0.40, 0.045), Vector3(outward * (face + 0.019), 0.0, 0.0))
+		_cylinder(st, 0.25, 0.25, 0.014, 24, Vector3(-outward * (face + 0.010), 0.0, 0.0), axis_rot)
+	elif parts[0] == "brake":
+		_cylinder(st, 0.17, 0.17, 0.035, 20, Vector3(-outward * (face + 0.03), 0.0, 0.0), axis_rot)
+		_box(st, Vector3(0.05, 0.10, 0.08), Vector3(-outward * (face + 0.03), 0.10, 0.10))
 	else:
-		_cylinder(st, 0.235, 0.235, 0.014, 16, Vector3(outward * (face + 0.012), 0.0, 0.0), axis_rot)
-		_cylinder(st, 0.06, 0.06, 0.05, 8, Vector3(outward * (face + 0.025), 0.0, 0.0), axis_rot)
-		_box(st, Vector3(0.012, 0.42, 0.05), Vector3(outward * (face + 0.021), 0.0, 0.0))
+		_box(st, Vector3(0.01, 0.01, 0.01), Vector3.ZERO)
 
 
+# ==============================================================================
+# GEOMETRİ YARDIMCILARI
+# ==============================================================================
 static func _box(st: SurfaceTool, size: Vector3, at: Vector3, rotation_deg: Vector3 = Vector3.ZERO) -> void:
 	var mesh: BoxMesh = BoxMesh.new()
 	mesh.size = size
@@ -364,9 +855,79 @@ static func _sphere(st: SurfaceTool, radius: float, at: Vector3) -> void:
 	var mesh: SphereMesh = SphereMesh.new()
 	mesh.radius = radius
 	mesh.height = radius * 2.0
-	mesh.radial_segments = 12
-	mesh.rings = 6
+	mesh.radial_segments = 16
+	mesh.rings = 8
 	st.append_from(mesh, 0, _make_transform(at, Vector3.ZERO))
+
+
+## a → b arasında ince silindir (süspansiyon kolu, Halo, ayna sapı).
+static func _beam(st: SurfaceTool, a: Vector3, b: Vector3, radius: float) -> void:
+	var dir: Vector3 = b - a
+	var length: float = dir.length()
+	if length < 0.001:
+		return
+	var y_axis: Vector3 = dir / length
+	var helper: Vector3 = Vector3.FORWARD if absf(y_axis.dot(Vector3.FORWARD)) < 0.95 else Vector3.RIGHT
+	var x_axis: Vector3 = y_axis.cross(helper).normalized()
+	var z_axis: Vector3 = x_axis.cross(y_axis).normalized()
+	var mesh: CylinderMesh = CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = length
+	mesh.radial_segments = 6
+	mesh.rings = 1
+	st.append_from(mesh, 0, Transform3D(Basis(x_axis, y_axis, z_axis), (a + b) * 0.5))
+
+
+## Z boyunca daralan kutu (burun, motor kapağı): ön/arka genişlik ve alt/üst yükseklikler.
+static func _taper(st: SurfaceTool, z_front: float, z_back: float, w_front: float, w_back: float, y_front_bottom: float, y_front_top: float, y_back_bottom: float, y_back_top: float) -> void:
+	var hf: float = w_front * 0.5
+	var hb: float = w_back * 0.5
+	_hexa(st, [
+		Vector3(-hf, y_front_bottom, z_front), Vector3(hf, y_front_bottom, z_front), Vector3(hf, y_front_top, z_front), Vector3(-hf, y_front_top, z_front),
+		Vector3(-hb, y_back_bottom, z_back), Vector3(hb, y_back_bottom, z_back), Vector3(hb, y_back_top, z_back), Vector3(-hb, y_back_top, z_back)])
+
+
+## 8 köşeli dışbükey gövde: [ön: alt-sol, alt-sağ, üst-sağ, üst-sol, arka: aynı sıra].
+## Ayrı bir ArrayMesh olarak kurulur ve diğer parçalarla aynı vertex biçiminde (normal + uv + tangent) birleştirilir.
+static func _hexa(st: SurfaceTool, c: Array) -> void:
+	var center: Vector3 = Vector3.ZERO
+	for corner: Variant in c:
+		center += corner as Vector3
+	center /= 8.0
+	var faces: Array = [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]]
+	var part: SurfaceTool = SurfaceTool.new()
+	part.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for face: Array in faces:
+		var a: Vector3 = c[face[0]]
+		var b: Vector3 = c[face[1]]
+		var cc: Vector3 = c[face[2]]
+		var d: Vector3 = c[face[3]]
+		_tri(part, a, b, cc, center)
+		_tri(part, a, cc, d, center)
+	# Primitive mesh'ler (BoxMesh vb.) indekslidir; birleştirmede üçgenlerin düşmemesi için bu da indekslenir.
+	part.index()
+	st.append_from(part.commit(), 0, Transform3D.IDENTITY)
+
+
+static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, center: Vector3) -> void:
+	var normal: Vector3 = (b - a).cross(c - a)
+	if normal.length_squared() < 1e-12:
+		return
+	var outward: Vector3 = (a + b + c) / 3.0 - center
+	# Godot ön yüzü saat yönünde: (b-a)x(c-a) yüzeyin içine bakmalı.
+	if normal.dot(outward) > 0.0:
+		var tmp: Vector3 = b
+		b = c
+		c = tmp
+	var n: Vector3 = normal.normalized()
+	if n.dot(outward) < 0.0:
+		n = -n
+	for v: Vector3 in [a, b, c]:
+		st.set_normal(n)
+		st.set_uv(Vector2.ZERO)
+		st.set_tangent(Plane(Vector3.RIGHT if absf(n.x) < 0.9 else Vector3.UP, 1.0))
+		st.add_vertex(v)
 
 
 static func _make_transform(at: Vector3, rotation_deg: Vector3) -> Transform3D:
