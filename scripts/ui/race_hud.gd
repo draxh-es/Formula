@@ -53,7 +53,10 @@ func _init() -> void:
 
 
 ## Vites + vites içi devir oranı (0..1). Vites geçişinden sonra devir ~%55'ten başlar.
-static func compute_gear_rpm(speed_kmh: float) -> Vector2:
+static func compute_gear_rpm(speed_kmh: float, top_kmh: float = 0.0) -> Vector2:
+	# ses-efekt: azami hız verilirse motor sesiyle aynı sanal 8 vites modeli (8. vites azami hızda biter).
+	if top_kmh > 0.0:
+		return EngineSynth.compute_gear_rpm(speed_kmh, top_kmh)
 	var speed: float = maxf(speed_kmh, 0.0)
 	var previous_top: float = 0.0
 	for i: int in range(GEAR_TOPS.size()):
@@ -142,8 +145,8 @@ func update_minimap(cars_data: Array[Dictionary], safety_car_ratio: float, yello
 
 
 ## Her kare: vites / LED. Dönen: Vector2(gear, rpm) — motor sesi de aynı değeri kullanır.
-func update_cockpit(dt: float, speed_kmh: float, in_pit_limiter: bool, is_stopped: bool) -> Vector2:
-	var gear_rpm: Vector2 = compute_gear_rpm(speed_kmh)
+func update_cockpit(dt: float, speed_kmh: float, in_pit_limiter: bool, is_stopped: bool, top_kmh: float = 0.0) -> Vector2:
+	var gear_rpm: Vector2 = compute_gear_rpm(speed_kmh, top_kmh)
 	var gear_text: String = "%d" % int(gear_rpm.x)
 	var caption: String = "VİTES"
 	if in_pit_limiter:
@@ -159,7 +162,8 @@ func update_cockpit(dt: float, speed_kmh: float, in_pit_limiter: bool, is_stoppe
 	var lit: int = clampi(int(round((rpm - LED_START_RPM) / (1.0 - LED_START_RPM) * float(LED_COUNT))), 0, LED_COUNT)
 	if in_pit_limiter:
 		lit = 0
-	var flashing: bool = rpm >= SHIFT_FLASH_RPM and not in_pit_limiter
+	# Son viteste (üst vites yok) LED yanıp sönmez; azami hızda tüm LED sabit yanar.
+	var flashing: bool = rpm >= SHIFT_FLASH_RPM and not in_pit_limiter and int(gear_rpm.x) < EngineSynth.GEAR_COUNT
 	if flashing:
 		_flash_timer += dt
 		var state: bool = fmod(_flash_timer, 0.16) < 0.08

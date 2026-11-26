@@ -75,3 +75,16 @@
   istenirse belirli bir dosya gösterilir.
 - Yanıtın sonunda: test sonuçları, spec'ten sapmalar, güncel klasör ağacı ve
   "Aşama N tamamlandı, Aşama N+1 için hazırım".
+
+## Hız hissi + motor sesi (ses-efekt dalı, 2026-11-27)
+- Fizikten AYRI düğümler, yalnızca okur (`current_speed`, `get_reference_top_speed_kmh()`, `surface`, `controls.manual_slow`):
+  `scripts/fx/speed_fx.gd` (SpeedFX: FOV 58→72 dikey, %70 hızdan sonra kenar shader'ı — çizgi/bulanıklık, kerb/çim/asfalt
+  kamera titreşimi; ChaseCamera.speed_fx üzerinden), `scripts/audio/engine_audio.gd` (EngineAudio: oyuncu motoru, rüzgar,
+  kerb/çim, fren, konumsal rakip motorları), `scripts/track/trackside_markers.gd` (direk/tabela/fren mesafe tabelaları).
+- Ortak sentez: `scripts/audio/engine_synth.gd` (EngineSynth: PolyBLEP bant sınırlı dalga, sanal 8 vites = azami hıza göre,
+  yumuşak tavan CEILING_HZ 585), `scripts/audio/sfx_synth.gd` (SfxSynth: katmanlı çarpışma sesleri 3 stil × 3 güç × 3 çeşit + döngüler).
+  AudioManager yarışta `set_external_engine(true)` ile susar; start/stop/pause durumu yine AudioManager'da.
+- Ayar bayrakları: `display_settings.effects` (Hız & Ses Efektleri), `display_settings.speed_fx_style` (0–3),
+  `audio_settings.crash_style` (0 Gerçekçi, 1 Tok, 2 Hafif). Bayrak kapalı: SpeedFX/direkler kurulmaz, kamera eski FOV'da,
+  yalnızca oyuncu motoru çalar.
+- HUD vites göstergesi motor sesiyle aynı modeli kullanır (`RaceHUD.compute_gear_rpm(hız, azami_hız)`); 8. viteste LED yanıp sönmez.

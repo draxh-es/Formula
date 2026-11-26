@@ -58,7 +58,7 @@ var gp_season_state: Dictionary = {}
 var saved_mid_race_gp: Dictionary = {}
 var career_stats: Dictionary = {}
 ## Aşama 14: ses ayarları (0..1). Profil sıfırlamasından etkilenmez.
-var audio_settings: Dictionary = {"master": 0.80, "engine": 0.55, "sfx": 0.80, "ui": 0.75, "muted": false}
+var audio_settings: Dictionary = {"master": 0.80, "engine": 0.55, "sfx": 0.80, "ui": 0.75, "muted": false, "crash_style": 0}
 
 # ------------------------------------------------------------------------------
 # Yarış başlatma ayarı (ana menü -> race_scene)
@@ -357,7 +357,9 @@ func set_player_name(new_name: String) -> void:
 ## Aşama 14: ses ayarlarını günceller ve AudioManager'a uygular. key: master / engine / sfx / ui / muted.
 func update_audio_settings(changes: Dictionary) -> void:
 	for key: Variant in changes.keys():
-		if String(key) == "muted":
+		if String(key) == "crash_style":
+			audio_settings["crash_style"] = clampi(int(changes[key]), 0, SfxSynth.CRASH_STYLE_NAMES.size() - 1)
+		elif String(key) == "muted":
 			audio_settings["muted"] = bool(changes[key])
 		elif ["master", "engine", "sfx", "ui"].has(String(key)):
 			audio_settings[String(key)] = clampf(float(changes[key]), 0.0, 1.0)
@@ -1519,6 +1521,7 @@ func apply_save_dictionary(data: Dictionary) -> void:
 		for key: String in ["master", "engine", "sfx", "ui"]:
 			audio_settings[key] = SaveManager.sanitize_float(audio.get(key, audio_settings[key]), float(audio_settings[key]), 0.0, 1.0)
 		audio_settings["muted"] = SaveManager.sanitize_bool(audio.get("muted", false), false)
+		audio_settings["crash_style"] = SaveManager.sanitize_int(audio.get("crash_style", 0), 0, 0, SfxSynth.CRASH_STYLE_NAMES.size() - 1)
 	display_settings = DisplayManager.sanitize_settings(data.get("display_settings", {}))
 	ensure_missions_synced()
 	_emit_full_refresh()

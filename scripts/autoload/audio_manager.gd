@@ -3,38 +3,43 @@ extends Node
 ## Harici ses dosyası YOK: motor sesi AudioStreamGenerator ile gerçek zamanlı sentezlenir (V6 turbo hibrit),
 ## efektler açılışta kodla üretilen AudioStreamWAV'lardır (6 oynatıcılı havuz).
 ## Ses kanalları (bus): Master → Engine / SFX / UI. Ayarlar GameState.audio_settings'ten gelir.
+##
+## ses-efekt dalı:
+##   • Motor sentezi EngineSynth'e taşındı (bant sınırlı dalga + yumuşak tavan → son hızda tırmalama yok).
+##   • Yarışta motor sesini EngineAudio düğümü üretir (set_external_engine(true)); AudioManager yalnızca
+##     motorun açık / duraklatılmış durumunu tutar. Ayarlar menüsündeki motor testi buradaki sentezi kullanır.
+##   • Çarpışma sesleri SfxSynth ile katmanlı üretilir; 3 stil (Gerçekçi / Tok / Hafif) × 3 güç × 3 çeşit.
 
 const MIX_RATE: float = 22050.0
 const SFX_POOL_SIZE: int = 6
 const BUS_ENGINE: String = "Engine"
 const BUS_SFX: String = "SFX"
 const BUS_UI: String = "UI"
-## Motor: 8 vites, rölanti / devir sınırı (Hz — V6 ateşleme frekansı ≈ devir/60 × 3).
-const ENGINE_IDLE_HZ: float = 210.0
-const ENGINE_MAX_HZ: float = 750.0
-const PIT_LIMITER_HZ: float = 260.0
+## Geriye dönük uyumluluk (eski sabitler; değerler EngineSynth'ten gelir).
+const ENGINE_IDLE_HZ: float = EngineSynth.IDLE_HZ
+const ENGINE_MAX_HZ: float = EngineSynth.CEILING_HZ
+const PIT_LIMITER_HZ: float = EngineSynth.PIT_LIMITER_HZ
+## Ağır kaza sesi (3D, olay yerinde) duyulma mesafesi.
+const CRASH_3D_UNIT_SIZE: float = 30.0
+const CRASH_3D_MAX_DISTANCE: float = 650.0
 
 var _engine_player: AudioStreamPlayer
 var _engine_playback: AudioStreamGeneratorPlayback
 var _engine_active: bool = false
 var _engine_paused: bool = false
-var _phase: float = 0.0
-var _phase_sub: float = 0.0
-var _freq: float = ENGINE_IDLE_HZ
-var _target_freq: float = ENGINE_IDLE_HZ
-var _amp: float = 0.0
-var _target_amp: float = 0.0
-var _brightness: float = 0.3
-var _rumble: float = 0.0
-var _limiter: bool = false
-var _limiter_phase: float = 0.0
+var _external_engine: bool = false
+var _synth: EngineSynth = EngineSynth.new()
+var _last_gear: int = 1
 var _noise_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _ui_player: AudioStreamPlayer
 var _sfx_index: int = 0
 var _sounds: Dictionary = {}
-var _settings: Dictionary = {"master": 0.80, "engine": 0.55, "sfx": 0.80, "ui": 0.75, "muted": false}
+var _crash_sounds: Array = []          # [güç][çeşit] → AudioStreamWAV
+var _crash_style_built: int = -1
+var _test_crash_index: int = 0
+var _settings: Dictionary = {"master": 0.80, "engine": 0.55, "sfx": 0.80, "ui": 0.75, "muted": false, "crash_style": 0}
 
 
 func _ready() -> void:
@@ -51,6 +56,8 @@ func _ready() -> void:
 	_ui_player.bus = BUS_UI
 	add_child(_ui_player)
 	_generate_sounds()
+	if _crash_style_built == -1:
+		_build_crash_sounds(int(_settings["crash_style"]))
 	# Oyun olayları merkezi olarak burada seslendirilir (garaj, sandık, görev, bayrak).
 	EventBus.part_merged.connect(func(_part: Dictionary) -> void: play_merge_success())
 	EventBus.crate_opened.connect(_on_crate_opened)
@@ -80,16 +87,23 @@ func _build_engine_player() -> void:
 # ==============================================================================
 # AYARLAR
 # ==============================================================================
-## settings: {master, engine, sfx, ui (0..1), muted}
+## settings: {master, engine, sfx, ui (0..1), muted, crash_style (0..2)}
 func apply_audio_settings(settings: Dictionary) -> void:
 	for key: String in ["master", "engine", "sfx", "ui"]:
 		_settings[key] = clampf(float(settings.get(key, _settings[key])), 0.0, 1.0)
 	_settings["muted"] = bool(settings.get("muted", false))
+	_settings["crash_style"] = clampi(int(settings.get("crash_style", _settings["crash_style"])), 0, SfxSynth.CRASH_STYLE_NAMES.size() - 1)
 	var master_value: float = 0.0 if bool(_settings["muted"]) else float(_settings["master"])
 	_set_bus_volume("Master", master_value)
 	_set_bus_volume(BUS_ENGINE, float(_settings["engine"]))
 	_set_bus_volume(BUS_SFX, float(_settings["sfx"]))
 	_set_bus_volume(BUS_UI, float(_settings["ui"]))
+	if int(_settings["crash_style"]) != _crash_style_built:
+		_build_crash_sounds(int(_settings["crash_style"]))
+
+
+func get_crash_style() -> int:
+	return int(_settings["crash_style"])
 
 
 func _set_bus_volume(bus_name: String, linear: float) -> void:
@@ -108,8 +122,10 @@ func start_engine_audio() -> void:
 		return
 	_engine_active = true
 	_engine_paused = false
-	_freq = ENGINE_IDLE_HZ
-	_amp = 0.0
+	_synth.reset()
+	_last_gear = 1
+	if _external_engine:
+		return
 	_engine_player.play()
 	_engine_playback = _engine_player.get_stream_playback() as AudioStreamGeneratorPlayback
 
@@ -131,51 +147,45 @@ func is_engine_active() -> bool:
 	return _engine_active
 
 
+func is_engine_paused() -> bool:
+	return _engine_paused
+
+
+## Yarışta EngineAudio motor sesini kendisi üretir: true iken buradaki üreteç susar,
+## start/stop/pause durumları yine burada tutulur (race_manager çağrıları değişmez).
+func set_external_engine(external: bool) -> void:
+	_external_engine = external
+	if external:
+		_engine_playback = null
+		if _engine_player != null:
+			_engine_player.stop()
+	elif _engine_active and _engine_player != null and not _engine_player.playing:
+		_engine_player.play()
+		_engine_playback = _engine_player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+
 ## Her karede yarıştan çağrılır. rpm_ratio 0..1 (vites içi devir), gear 1..8.
+## Yarışta EngineAudio etkinse yalnızca hedefler saklanır (ses üretilmez).
 func update_engine_audio(speed_kmh: float, is_braking: bool, is_overtake: bool, is_on_kerb: bool, in_pit_limiter: bool, gear: int, rpm_ratio: float) -> void:
 	if not _engine_active:
 		return
-	_limiter = in_pit_limiter
+	_synth.limiter = in_pit_limiter
 	if in_pit_limiter:
-		_target_freq = PIT_LIMITER_HZ
+		_synth.target_freq = EngineSynth.PIT_LIMITER_HZ
 	else:
-		# Üst viteslerde devir aralığı biraz daha yüksek kalır (gerçek F1 vites geçişi hissi).
-		var gear_floor: float = lerpf(0.0, 0.18, clampf(float(gear - 1) / 7.0, 0.0, 1.0))
-		_target_freq = lerpf(ENGINE_IDLE_HZ, ENGINE_MAX_HZ, clampf(gear_floor + rpm_ratio * (1.0 - gear_floor), 0.0, 1.0))
-	_target_amp = 0.10 if speed_kmh < 2.0 else (0.20 if is_braking else 0.34)
-	_brightness = 0.55 if is_overtake else (0.22 if is_braking else 0.36)
-	_rumble = 0.45 if is_on_kerb and speed_kmh > 20.0 else 0.0
+		_synth.target_freq = EngineSynth.gear_rpm_to_hz(gear, rpm_ratio)
+		if gear != _last_gear:
+			_synth.trigger_shift(gear > _last_gear)
+	_last_gear = gear
+	_synth.target_amp = 0.12 if speed_kmh < 2.0 else (0.24 if is_braking else 0.36)
+	_synth.target_brightness = 0.50 if is_overtake else (0.22 if is_braking else 0.36)
+	_synth.rumble = 0.45 if is_on_kerb and speed_kmh > 20.0 else 0.0
 
 
 func _process(_delta: float) -> void:
-	if not _engine_active or _engine_paused or _engine_playback == null:
+	if _external_engine or not _engine_active or _engine_paused or _engine_playback == null:
 		return
-	var frames: int = _engine_playback.get_frames_available()
-	if frames <= 0:
-		return
-	var buffer: PackedVector2Array = PackedVector2Array()
-	buffer.resize(frames)
-	var dt: float = 1.0 / MIX_RATE
-	for i: int in range(frames):
-		_freq = lerpf(_freq, _target_freq, 0.0025)
-		_amp = lerpf(_amp, _target_amp, 0.002)
-		_phase = fmod(_phase + _freq * dt, 1.0)
-		_phase_sub = fmod(_phase_sub + _freq * 0.5 * dt, 1.0)
-		# Testere + kare harmonikleri + alt oktav: sert V6 tınısı.
-		var saw: float = 2.0 * _phase - 1.0
-		var square: float = 1.0 if _phase < 0.5 else -1.0
-		var sub: float = sin(_phase_sub * TAU)
-		var sample: float = saw * (0.45 + _brightness * 0.4) + square * 0.18 * _brightness + sub * 0.35
-		sample += _noise_rng.randf_range(-1.0, 1.0) * (0.06 + _rumble * 0.25)
-		if _limiter:
-			# Pit limitörü: hızlı kesik "bırrr" modülasyonu.
-			_limiter_phase = fmod(_limiter_phase + 18.0 * dt, 1.0)
-			sample *= 0.55 + 0.45 * float(_limiter_phase < 0.5)
-		if _rumble > 0.0:
-			sample *= 1.0 + 0.3 * sin(_phase_sub * TAU * 0.25)
-		var value: float = clampf(sample * _amp, -1.0, 1.0)
-		buffer[i] = Vector2(value, value)
-	_engine_playback.push_buffer(buffer)
+	_synth.fill(_engine_playback)
 
 
 # ==============================================================================
@@ -197,8 +207,62 @@ func play_overtake_success() -> void:
 	_play("overtake_success")
 
 
+## Eski API (hafif temas). Yeni kod play_contact(güç) kullanır.
 func play_contact_thud() -> void:
-	_play("contact_thud")
+	play_contact(0)
+
+
+## Çarpışma / temas sesi. strength: 0 hafif temas, 1 sert temas, 2 ağır kaza / bariyer.
+## Her çalışta rastgele çeşit + hafif pitch farkı (aynı ses tekrar tekrar duyulmaz).
+func play_contact(strength: int) -> void:
+	var stream: AudioStreamWAV = _pick_crash(strength)
+	if stream == null or _sfx_players.is_empty():
+		return
+	var player: AudioStreamPlayer = _next_sfx_player()
+	player.stream = stream
+	player.pitch_scale = _noise_rng.randf_range(0.92, 1.08)
+	player.volume_db = 0.0
+	player.play()
+
+
+## Ağır kaza sesi olay yerinde (3D): yakındaysa yüksek, uzaktaysa kısık duyulur.
+func play_crash_at(world_position: Vector3, strength: int = 2) -> void:
+	var stream: AudioStreamWAV = _pick_crash(strength)
+	if stream == null:
+		return
+	var player: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+	player.bus = BUS_SFX
+	player.stream = stream
+	player.unit_size = CRASH_3D_UNIT_SIZE
+	player.max_distance = CRASH_3D_MAX_DISTANCE
+	player.pitch_scale = _noise_rng.randf_range(0.9, 1.05)
+	add_child(player)
+	player.global_position = world_position
+	player.finished.connect(player.queue_free)
+	player.play()
+
+
+## Ayarlardaki "Çarpışma Testi" düğmesi: sırayla hafif → sert → ağır.
+func play_crash_test() -> void:
+	play_contact(_test_crash_index)
+	_test_crash_index = (_test_crash_index + 1) % SfxSynth.CRASH_STRENGTH_COUNT
+
+
+func _pick_crash(strength: int) -> AudioStreamWAV:
+	if _crash_sounds.is_empty():
+		return null
+	var row: Array = _crash_sounds[clampi(strength, 0, _crash_sounds.size() - 1)]
+	return row[_noise_rng.randi_range(0, row.size() - 1)] as AudioStreamWAV
+
+
+func _build_crash_sounds(style: int) -> void:
+	_crash_sounds.clear()
+	for strength: int in range(SfxSynth.CRASH_STRENGTH_COUNT):
+		var row: Array = []
+		for variant: int in range(SfxSynth.CRASH_VARIANTS):
+			row.append(SfxSynth.crash(style, strength, variant))
+		_crash_sounds.append(row)
+	_crash_style_built = style
 
 
 func play_card_open() -> void:
@@ -257,12 +321,19 @@ func _on_crate_opened(_crate_id: Variant, results: Variant) -> void:
 	play_crate_open(best)
 
 
+func _next_sfx_player() -> AudioStreamPlayer:
+	var player: AudioStreamPlayer = _sfx_players[_sfx_index]
+	_sfx_index = (_sfx_index + 1) % _sfx_players.size()
+	return player
+
+
 func _play(sound_name: String) -> void:
 	if not _sounds.has(sound_name) or _sfx_players.is_empty():
 		return
-	var player: AudioStreamPlayer = _sfx_players[_sfx_index]
-	_sfx_index = (_sfx_index + 1) % _sfx_players.size()
+	var player: AudioStreamPlayer = _next_sfx_player()
 	player.stream = _sounds[sound_name]
+	player.pitch_scale = 1.0
+	player.volume_db = 0.0
 	player.play()
 
 
@@ -282,7 +353,6 @@ func _generate_sounds() -> void:
 	_sounds["lights_out"] = _tone([880.0, 1320.0], 0.40, 0.005, 0.25, "sine", 0.0, 0.0, 0.6)
 	_sounds["overtake_drs"] = _tone([320.0], 0.40, 0.02, 0.2, "saw", 0.35, 950.0, 0.45)
 	_sounds["overtake_success"] = _seq([[660.0, 0.10], [990.0, 0.16]], "sine", 0.5)
-	_sounds["contact_thud"] = _tone([70.0, 110.0], 0.20, 0.002, 0.18, "sine", 0.55, 45.0, 0.8)
 	_sounds["card_open"] = _tone([420.0, 630.0], 0.45, 0.02, 0.25, "sine", 0.05, 1260.0, 0.45)
 	_sounds["card_select"] = _tone([523.25, 659.25, 783.99], 0.32, 0.005, 0.28, "sine", 0.0, 0.0, 0.45)
 	_sounds["pit_wheelgun"] = _bursts(4, 0.055, 0.03, 0.6)

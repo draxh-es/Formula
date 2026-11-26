@@ -46,6 +46,9 @@ var _telemetry: CarTelemetryPanel
 var _minimap: RaceMiniMap
 var _flash_box: VBoxContainer
 var _minimap_timer: float = 0.0
+## ses-efekt: görsel hız efekti + pist kenarı referansları (Ayarlar → "Hız & Ses Efektleri").
+var _speed_fx: SpeedFX = null
+var _markers: TracksideMarkers = null
 
 
 func _ready() -> void:
@@ -106,6 +109,14 @@ func _load_track(index: int) -> void:
 	if _spline == null:
 		return
 	_builder.set_card_gates_visible(false)
+	# ses-efekt: pist kenarı hız referansları (efekt bayrağı açıksa).
+	if _markers != null:
+		_markers.queue_free()
+		_markers = null
+	if bool(GameState.display_settings.get("effects", true)):
+		_markers = TracksideMarkers.new()
+		add_child(_markers)
+		_markers.build(_spline)
 	_create_cars()
 	_reset_positions()
 	_minimap.set_track(_spline)
@@ -139,6 +150,7 @@ func _create_cars() -> void:
 		_cars.append(car)
 
 	_camera.set_target(_player)
+	_setup_speed_fx()
 
 
 func _reset_positions() -> void:
@@ -298,3 +310,14 @@ func _update_hud(delta: float) -> void:
 				"player": car.is_player,
 			})
 		_minimap.set_markers(markers)
+
+
+## ses-efekt: test sürüşünde de görsel hız efekti (FOV / kenar shader / titreşim). Bayrak kapalıysa kurulmaz.
+func _setup_speed_fx() -> void:
+	if not bool(GameState.display_settings.get("effects", true)):
+		_camera.speed_fx = null
+		return
+	if _speed_fx == null:
+		_speed_fx = SpeedFX.new()
+		add_child(_speed_fx)
+	_speed_fx.setup(_player, _camera, int(GameState.display_settings.get("speed_fx_style", 0)))

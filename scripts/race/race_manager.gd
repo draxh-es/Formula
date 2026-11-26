@@ -148,6 +148,12 @@ var _gp_box_signature: String = ""
 var _race_hud: RaceHUD
 var _was_in_contact: bool = false
 var _contact_sound_cooldown: float = 0.0
+## ses-efekt: görsel hız efekti, yarış sesi katmanları, pist kenarı referansları (fizikten ayrı düğümler).
+var speed_fx: SpeedFX = null
+var engine_audio: EngineAudio = null
+var trackside_markers: TracksideMarkers = null
+var _was_at_barrier: bool = false
+var _barrier_sound_cooldown: float = 0.0
 var _driver_passive_label: Label
 var _driver_passive_tween: Tween
 var _telemetry: CarTelemetryPanel
@@ -189,6 +195,7 @@ func _ready() -> void:
 
 	_create_grid()
 	camera.set_target(player)
+	_setup_effects()
 	_build_hud()
 	EventBus.mission_completed.connect(_on_mission_completed)
 	_update_card_gate_visibility()
@@ -1799,6 +1806,9 @@ func _handle_race_control_events(events: Array[Dictionary]) -> void:
 			"retire":
 				var car: F1Car = event["car"]
 				EventBus.car_retired.emit(car.driver_name, String(event["reason"]))
+				# ses-efekt: kaza kaynaklı DNF → olay yerinde 3D ağır kaza sesi (mekanik arızada yok).
+				if RaceControlManager.CRASH_REASONS.has(String(event["reason"])) or String(event["reason"]).to_lower().contains("kaza"):
+					AudioManager.play_crash_at(car.global_position, 2)
 				# Yarış dışı araç birkaç saniye sonra pistten kaldırılır (görsel).
 				var tween: Tween = create_tween()
 				tween.tween_interval(5.0)
@@ -2199,22 +2209,48 @@ func _update_hud(dt: float) -> void:
 		_race_hud.update_minimap(markers, sc_ratio, yellow)
 
 
+## ses-efekt: hız efekti (FOV / kenar shader / kamera titreşimi), pist kenarı referansları ve yarış sesi katmanları.
+## Ayarlar → Ekran → "Hız & Ses Efektleri" kapalıysa: SpeedFX ve pist kenarı objeleri kurulmaz (kamera eski
+## davranışında), EngineAudio yalnızca oyuncu motorunu çalar. Hiçbiri fizik / oyun mantığına yazmaz.
+func _setup_effects() -> void:
+	var fx_on: bool = bool(GameState.display_settings.get("effects", true))
+	if fx_on:
+		trackside_markers = TracksideMarkers.new()
+		add_child(trackside_markers)
+		trackside_markers.build(spline)
+		speed_fx = SpeedFX.new()
+		add_child(speed_fx)
+		speed_fx.setup(player, camera, int(GameState.display_settings.get("speed_fx_style", 0)))
+	engine_audio = EngineAudio.new()
+	engine_audio.layers_enabled = fx_on
+	add_child(engine_audio)
+	engine_audio.setup(player, cars)
+
+
 ## Aşama 14: kokpit vites / LED, motor sesi, temas sesi ve yakınlık radarı.
 func _update_cockpit_and_audio(dt: float) -> void:
 	if _race_hud == null:
 		return
 	var speed_kmh: float = player.current_speed * 3.6
 	var in_limiter: bool = player.is_in_pit()
-	var gear_rpm: Vector2 = _race_hud.update_cockpit(dt, speed_kmh, in_limiter, speed_kmh < 1.0)
+	var gear_rpm: Vector2 = _race_hud.update_cockpit(dt, speed_kmh, in_limiter, speed_kmh < 1.0, player.get_reference_top_speed_kmh())
 	_race_hud.set_rear_mirror_visible((race_state == RaceState.RACING or race_state == RaceState.FINISHED) and not _lights_panel.visible)
 	_race_hud.update_rear_mirror()
 	_update_hud_occlusion(dt)
 	AudioManager.update_engine_audio(speed_kmh, player.is_braking, player.is_overtake_mode, player.is_on_kerb, in_limiter, int(gear_rpm.x), gear_rpm.y)
 	_contact_sound_cooldown = maxf(_contact_sound_cooldown - dt, 0.0)
 	if player.is_in_contact and not _was_in_contact and _contact_sound_cooldown <= 0.0:
-		AudioManager.play_contact_thud()
+		# ses-efekt: temasın gücü yatay hız + hızdan (yalnızca okunur): hafif sürtünme / sert temas.
+		var lateral: float = absf(player.get_total_lateral_velocity())
+		AudioManager.play_contact(1 if lateral > 3.0 or player.current_speed > 70.0 else 0)
 		_contact_sound_cooldown = 0.6
 	_was_in_contact = player.is_in_contact
+	# ses-efekt: bariyere çarpma (pist sınırına değme anı) — hıza göre sert temas / ağır kaza sesi.
+	_barrier_sound_cooldown = maxf(_barrier_sound_cooldown - dt, 0.0)
+	if player.is_at_track_limit and not _was_at_barrier and _barrier_sound_cooldown <= 0.0 and player.current_speed > 12.0:
+		AudioManager.play_contact(2 if player.current_speed > 40.0 else 1)
+		_barrier_sound_cooldown = 1.2
+	_was_at_barrier = player.is_at_track_limit
 	if race_state == RaceState.RACING:
 		var proximity: Vector2i = RaceHUD.compute_proximity(player, cars, spline)
 		_race_hud.set_proximity_warnings(proximity.x > 0, proximity.y > 0)

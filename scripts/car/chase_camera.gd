@@ -24,6 +24,8 @@ const KERB_SHAKE: float = 0.025          # titreşim yoğunluğu 1.0 iken (çimd
 const CONTACT_SHAKE: float = 0.07
 
 var target: F1Car = null
+## ses-efekt: atanırsa FOV ve yüzey titreşimini SpeedFX hesaplar (efekt bayrağı kapalıyken null → eski davranış).
+var speed_fx: SpeedFX = null
 
 var _lateral: float = 0.0
 var _shake_time: float = 0.0
@@ -69,23 +71,31 @@ func update_camera(delta: float) -> void:
 	var smoothing: float = 1.0 - exp(-LATERAL_SMOOTHING * delta)
 	_lateral = lerpf(_lateral, target.visual_lateral * LATERAL_FOLLOW, smoothing)
 
-	# Gerçekçi, tok hız hissi: hız ve Overtake/DRS'e göre abartısız FOV.
-	var speed_ratio: float = clampf((target.current_speed - FOV_SPEED_LOW) / (FOV_SPEED_HIGH - FOV_SPEED_LOW), 0.0, 1.0)
-	var target_fov: float = lerpf(FOV_BASE, FOV_HIGH_SPEED, speed_ratio)
-	if target.is_overtake_mode:
-		target_fov = FOV_OVERTAKE
-	fov = lerpf(fov, target_fov, 1.0 - exp(-FOV_SMOOTHING * delta))
-
-	# Bordür / temas anında çok hafif doğal titreşim.
 	_shake_time += delta
-	var amplitude: float = 0.0
-	if _rumble > 0.0:
-		amplitude = KERB_SHAKE * _rumble
-	if target.is_in_contact:
-		amplitude = maxf(amplitude, CONTACT_SHAKE)
 	var shake: Vector3 = Vector3.ZERO
-	if amplitude > 0.0:
-		shake = Vector3(sin(_shake_time * 61.0) * 0.6, sin(_shake_time * 47.0 + 1.3), 0.0) * amplitude
+	if speed_fx != null and is_instance_valid(speed_fx):
+		# ses-efekt: SpeedFX etkinken FOV + yüzey titreşimi oradan gelir (yalnızca kamera).
+		var fx: Dictionary = speed_fx.compute_camera(delta, fov)
+		fov = float(fx["fov"])
+		var s: Vector2 = fx["shake"]
+		shake = global_transform.basis.x * s.x + global_transform.basis.y * s.y
+		if target.is_in_contact:
+			shake += Vector3(sin(_shake_time * 61.0) * 0.6, sin(_shake_time * 47.0 + 1.3), 0.0) * CONTACT_SHAKE
+	else:
+		# Gerçekçi, tok hız hissi: hız ve Overtake/DRS'e göre abartısız FOV.
+		var speed_ratio: float = clampf((target.current_speed - FOV_SPEED_LOW) / (FOV_SPEED_HIGH - FOV_SPEED_LOW), 0.0, 1.0)
+		var target_fov: float = lerpf(FOV_BASE, FOV_HIGH_SPEED, speed_ratio)
+		if target.is_overtake_mode:
+			target_fov = FOV_OVERTAKE
+		fov = lerpf(fov, target_fov, 1.0 - exp(-FOV_SMOOTHING * delta))
+		# Bordür / temas anında çok hafif doğal titreşim (eski davranış, aynen).
+		var amplitude: float = 0.0
+		if _rumble > 0.0:
+			amplitude = KERB_SHAKE * _rumble
+		if target.is_in_contact:
+			amplitude = maxf(amplitude, CONTACT_SHAKE)
+		if amplitude > 0.0:
+			shake = Vector3(sin(_shake_time * 61.0) * 0.6, sin(_shake_time * 47.0 + 1.3), 0.0) * amplitude
 	_apply_transform(shake)
 
 
