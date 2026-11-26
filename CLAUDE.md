@@ -30,7 +30,9 @@
   dinamik hız çarpanı en fazla **1.16x**. AI'da rubber-banding yok.
 - **Saf şans:** kutularda/sandıklarda garanti / pity sayacı **asla** yok. VIP şansı yalnızca Epik+ oranına **nispi**
   çarpan (VIP 1/2/3: ×1.10/×1.20/×1.35); fark en düşük nadirlikten düşülür, toplam %100.
-- Kamera geçişi yok (sabit araç arkası), manuel boost tuşu yok; sürüş A/D veya ←/→ ile serbest yatay (-1..+1).
+- Kamera geçişi yok (sabit araç arkası), manuel boost tuşu yok; sürüş A/D veya ←/→ ile serbest yatay.
+  Gaz ve fren **otomatik**; virajda asla manuel fren yok. Tek manuel girdi "Yavaşla" (S / ↓, `slow_down`):
+  yalnızca düzlükte (birinin arkasına geçmek için), virajda yok sayılır.
 - 5 turluk Normal/Kariyer/Lig yarışları 8 araç ve rastgele pistte (üst üste aynı pist yok).
   Lastik/pit/bayrak/sezon **yalnızca** Gerçek GP modunda (40–60 tur, 22 araç).
 
@@ -46,6 +48,14 @@
 - Ana menü ekranları (`garage`, `drivers`, `shop`, `missions`, `race_modes`, `leagues`, `vip`, `settings`)
   **kendi kendini yeniler**; `main_menu.gd` bunları `state_changed`'de yeniden kurmaz (`SELF_REFRESHING_SCREENS`).
 - Büyük yarış dosyaları (`race_manager.gd`, `f1_car.gd`) çalışıyor; gereksiz yere baştan yazma, hedefli düzenle.
+- **Dönüş fiziği (turn-physics dalı):** pist üstü hız + yatay hareket `scripts/car/car_physics.gd` (`CarPhysics`, tüm
+  katsayılar `@export`, ayar dosyası `resources/car_physics_default.tres`); kontrol katmanı `car_controls.gd`
+  (throttle/brake/steer). Viraj limiti v = sqrt(mu_etkin·g·R); R = kalibre merkez eğriliği + üç noktadan çember farkı
+  (ofset + yatay hareket) → dış-iç-dış çizgi hızlı. Limit aşılırsa understeer (dışa kayma). Yüzey: |lat| ≤ 1 asfalt,
+  kerb bandı (pist verisi `kerb_width`, `kerbs_on_straights`), ötesi çim; bariyerde durur. `lateral_pos` artık ±1'i
+  aşabilir (sınır `TrackSpline.get_track_limit_lateral`). Araç fiziği **yalnızca `_physics_process`'te** (sabit 60 Hz,
+  deterministik); görsel `F1Car.update_visual` ile `_process`'te interpolasyonlu, kamera `visual_distance/visual_lateral` okur.
+  Sinyaller: `surface_changed`, `kerb_rumble`, `track_limits_exceeded` (+ `track_limit_events` kaydı).
 
 ## Test yöntemi
 - Derleme kontrolü:

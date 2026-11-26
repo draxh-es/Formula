@@ -20,13 +20,18 @@ const FOV_SPEED_LOW: float = 30.0     # m/sn — bu hızın altında taban FOV
 const FOV_SPEED_HIGH: float = 86.0    # m/sn — bu hızda yüksek hız FOV'u
 const FOV_SMOOTHING: float = 3.0
 
-const KERB_SHAKE: float = 0.025
+const KERB_SHAKE: float = 0.025          # titreşim yoğunluğu 1.0 iken (çimde ~1.6)
 const CONTACT_SHAKE: float = 0.07
 
 var target: F1Car = null
 
 var _lateral: float = 0.0
 var _shake_time: float = 0.0
+var _rumble: float = 0.0
+
+
+func _on_kerb_rumble(_car: F1Car, intensity: float) -> void:
+	_rumble = intensity
 
 
 func _init() -> void:
@@ -37,7 +42,13 @@ func _init() -> void:
 
 
 func set_target(car: F1Car) -> void:
+	# turn-physics: kerb / çim titreşimi aracın kerb_rumble sinyalinden gelir (görsel, fizikten ayrı).
+	if target != null and target.kerb_rumble.is_connected(_on_kerb_rumble):
+		target.kerb_rumble.disconnect(_on_kerb_rumble)
+	_rumble = 0.0
 	target = car
+	if car != null and not car.kerb_rumble.is_connected(_on_kerb_rumble):
+		car.kerb_rumble.connect(_on_kerb_rumble)
 	if car != null:
 		_lateral = car.lateral_pos * LATERAL_FOLLOW
 	snap()
@@ -56,7 +67,7 @@ func update_camera(delta: float) -> void:
 	if target == null or target.spline == null:
 		return
 	var smoothing: float = 1.0 - exp(-LATERAL_SMOOTHING * delta)
-	_lateral = lerpf(_lateral, target.lateral_pos * LATERAL_FOLLOW, smoothing)
+	_lateral = lerpf(_lateral, target.visual_lateral * LATERAL_FOLLOW, smoothing)
 
 	# Gerçekçi, tok hız hissi: hız ve Overtake/DRS'e göre abartısız FOV.
 	var speed_ratio: float = clampf((target.current_speed - FOV_SPEED_LOW) / (FOV_SPEED_HIGH - FOV_SPEED_LOW), 0.0, 1.0)
@@ -68,8 +79,8 @@ func update_camera(delta: float) -> void:
 	# Bordür / temas anında çok hafif doğal titreşim.
 	_shake_time += delta
 	var amplitude: float = 0.0
-	if target.is_on_kerb and target.current_speed > 5.0:
-		amplitude = KERB_SHAKE
+	if _rumble > 0.0:
+		amplitude = KERB_SHAKE * _rumble
 	if target.is_in_contact:
 		amplitude = maxf(amplitude, CONTACT_SHAKE)
 	var shake: Vector3 = Vector3.ZERO
@@ -83,9 +94,9 @@ func _apply_transform(shake: Vector3) -> void:
 		return
 	var spline: TrackSpline = target.spline
 	var margin: float = TrackSpline.CAR_TRACK_MARGIN
-	var camera_point: Vector3 = spline.get_world_position(target.distance_on_track - BACK_DISTANCE, _lateral, margin)
+	var camera_point: Vector3 = spline.get_world_position(target.visual_distance - BACK_DISTANCE, _lateral, margin)
 	camera_point.y += HEIGHT
-	var look_point: Vector3 = spline.get_world_position(target.distance_on_track + LOOK_AHEAD, _lateral * 0.6, margin)
+	var look_point: Vector3 = spline.get_world_position(target.visual_distance + LOOK_AHEAD, _lateral * 0.6, margin)
 	look_point.y += LOOK_HEIGHT
 	global_position = camera_point + shake
 	look_at(look_point, Vector3.UP)

@@ -142,13 +142,21 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 				else:
 					target = minf(target, safe_target)
 
-	target = clampf(target, -0.97, 0.97)
+	# turn-physics: asfalt sınırı ±1.0 (kerb olmayan düzlükte ötesi çim) — PD taşmasına pay bırak.
+	target = clampf(target, -0.92, 0.92)
 
 	# Basit PD kontrolcüsü: hedefe yumuşakça yaklaş, titreme yok.
 	var error_m: float = (target - car.lateral_pos) * usable
 	if absf(error_m) < 0.15 and absf(car.lateral_velocity) < 0.4:
 		return 0.0
 	var steer: float = clampf(error_m * 0.55 - car.lateral_velocity * 0.16, -1.0, 1.0)
+
+	# turn-physics: ön lastikler kayarken (understeer) yayı daha da daraltma — direksiyonu aç.
+	# Sola dönüşte (path_curvature > 0) iç taraf sol (-).
+	if car.understeer_excess > 0.0 and car.path_curvature != 0.0:
+		var inward: float = -1.0 if car.path_curvature > 0.0 else 1.0
+		if signf(steer) == inward:
+			steer *= 0.35
 
 	# 5) Start kargaşası önleme.
 	if car.race_clock < START_CALM_TIME:

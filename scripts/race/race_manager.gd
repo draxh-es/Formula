@@ -8,7 +8,7 @@ extends Node3D
 ##   • Gerçek GP: yalnızca 5., 10., 15. ... turlarda ilk kapıda açılır; diğer turlarda
 ##     3D kapı kemerleri gizlidir.
 ##   • Seçim sırasında get_tree().paused = true (ESC duraklatma menüsü açılmaz). Simülasyon
-##     _process içinde min(delta, 0.05) ile ilerlediği ve duraklatmada hiç çalışmadığı için
+##     _physics_process içinde sabit tick ile ilerlediği (turn-physics) ve duraklatmada hiç çalışmadığı için
 ##     kronometreler ve fizik delta'sı sıçramaz.
 ## Sonraki aşamaların bağlanma noktaları:
 ##   • Aşama 12–13 pit / bayraklar: race_state ve _process içindeki güncelleme sırası.
@@ -228,10 +228,9 @@ func _process(delta: float) -> void:
 		if _red_flag_active:
 			return
 
+	# turn-physics: araç fiziği _physics_process'te (sabit tick); burada yalnızca interpolasyonlu görsel.
 	for car: F1Car in cars:
-		car.process_car_interactions(cars, dt)
-	for car: F1Car in cars:
-		car.physics_step(dt, cars)
+		car.update_visual(dt)
 	camera.update_camera(dt)
 
 	# Aşama 12: AI pit kararları (yalnızca GP).
@@ -244,6 +243,17 @@ func _process(delta: float) -> void:
 	_update_standings()
 	_update_hud(dt)
 	_check_card_gates()
+
+
+## turn-physics: tüm araç fiziği sabit tick'te (Project Settings → Physics → Ticks Per Second, 60).
+## Deterministik sıra: önce tüm etkileşimler, sonra tüm fizik adımları (cars dizisi sırasıyla).
+func _physics_process(delta: float) -> void:
+	if spline == null or get_tree().paused or _red_flag_active:
+		return
+	for car: F1Car in cars:
+		car.process_car_interactions(cars, delta)
+	for car: F1Car in cars:
+		car.physics_step(delta, cars)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -860,7 +870,7 @@ func _build_hud() -> void:
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
-	var hint: Label = UiKit.make_label("A/D veya ←/→: Serbest Sürüş  |  TAB: Tam Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
+	var hint: Label = UiKit.make_label("A/D veya ←/→: Serbest Sürüş  |  S / ↓: Yavaşla (düzlükte)  |  TAB: Tam Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
 	hint.set_anchor(SIDE_TOP, 1.0)
 	hint.set_anchor(SIDE_BOTTOM, 1.0)
 	hint.offset_left = 18.0

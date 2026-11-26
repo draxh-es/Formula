@@ -32,8 +32,22 @@ extends Node3D
 ##   koridor, Overtake süresi/beklemesi, lastik. Geç frenleme fren gücünü artırır; fren bölgesi
 ##   bitince 1.2 sn viraj çıkışı ivmesi verir. Viraj çarpanı toplamı 1.18x, hız tavanı 362 km/s.
 ##   Parça hızı kalibre azami hıza çarpılır; kart + DRS + koridor tavanı (1.16x / 362 km/s) aynen geçerlidir.
+##
+## TURN-PHYSICS (dönüş fiziği + yüzeyler):
+##   Pist üstü hız ve yatay hareket CarPhysics'te (scripts/car/car_physics.gd, @export ayarlar).
+##   Araç CarControls (throttle / brake / steer) ile sürülür: gaz ve fren otomatik pilottan
+##   (ileri tahmin + gerçek yay yarıçapı) gelir; oyuncu direksiyonu ve düzlükte "Yavaşla" (S / ↓) verir.
+##   Yüzey: |lat| <= 1 asfalt, kerb bandı (pist verisi), ötesi çim; pist sınırında bariyer.
+##   physics_step yalnızca sabit tick'te (_physics_process) çağrılır; görsel update_visual ile
+##   _process'te iki tick arasında interpolasyonla çizilir (fizik görselden bağımsız, deterministik).
 
 signal lap_completed(car: F1Car, completed_lap: int, lap_time: float)
+## turn-physics: yüzey değişti (CarPhysics.Surface).
+signal surface_changed(car: F1Car, surface: int)
+## turn-physics: titreşim yoğunluğu değişti (0 = yok, kerb ~0.35–1, çim ~1–1.6). Kamera/görsel dinler.
+signal kerb_rumble(car: F1Car, intensity: float)
+## turn-physics: araç pisti terk etti (kerb'in ötesi, çim). İleride "track limits" cezası için.
+signal track_limits_exceeded(car: F1Car, distance: float, side: int)
 signal overtake_completed(car: F1Car, target_car: F1Car)
 signal overtake_mode_triggered(car: F1Car)
 
@@ -47,7 +61,6 @@ const BASE_LAUNCH_ACCEL: float = 11.5          # m/sn² — 0-100 km/s ≈ 2.6 s
 const ACCEL_CURVE_EXPONENT: float = 2.2
 const DRAG_ASYMPTOTE_FACTOR: float = 1.06       # ivme eğrisinin sıfırlandığı hız / azami hız
 const MIN_ACCEL: float = 0.35
-const COAST_DECEL: float = 3.5                  # azami hızın üstünde (hava koridoru bitince) sürtünme
 const BASE_BRAKE_DECEL: float = 41.0           # m/sn² ≈ 4.2 g
 const MIN_CORNER_SPEED: float = 22.0           # m/sn ≈ 79 km/s (en yavaş firkete)
 const FLAT_OUT_SPEED: float = 999.0
@@ -57,20 +70,12 @@ const MECHANICAL_GRIP: float = 27.0            # m/sn²
 const AERO_MAX: float = 0.03
 const GRIP_MIN: float = 8.0
 const GRIP_MAX: float = 95.0
-const BRAKE_LOOKAHEAD: float = 270.0
 const FINISHED_PACE_FACTOR: float = 0.72       # soğuma turu temposu
 
 const CAR_LENGTH: float = 5.4
-const KERB_THRESHOLD: float = 0.92
 const KERB_SPEED_FACTOR: float = 0.985
-const KERB_DRAG: float = 1.2
 
-# Yatay sürüş (metre/sn)
-const LATERAL_SPEED_LOW: float = 3.2            # düşük hızda azami yanal hız
-const LATERAL_SPEED_HIGH: float = 8.5           # yüksek hızda azami yanal hız
-const LATERAL_SPEED_REF: float = 45.0           # bu hızdan sonra tam yanal hız
-const LATERAL_ACCEL: float = 24.0
-const LATERAL_RELEASE_DECEL: float = 30.0
+# Yatay sürüş, kerb kaybı, fren ivmesi, yüzeyler: CarPhysics (@export, resources/car_physics_default.tres).
 
 # Etkileşimler
 const INTERACTION_RANGE: float = 35.0
@@ -339,9 +344,44 @@ var _contact_timer: float = 0.0
 var _usable_half_width: float = 7.0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
+# ==============================================================================
+# TURN-PHYSICS DURUMU
+# ==============================================================================
+## Paylaşılan fizik ayarları (CarPhysics.get_shared()).
+var physics: CarPhysics = null
+## Tek kontrol girdisi katmanı: throttle / brake / steer (+ oyuncu "Yavaşla").
+var controls: CarControls = CarControls.new()
+## Understeer dışa kayma hızı (m/sn, sağ = +). lateral_velocity (direksiyon) ile toplanır.
+var slide_velocity: float = 0.0
+## Aracın şu an çizdiği yayın işaretli eğriliği (1/m, sola = +), yumuşatılmış.
+var path_curvature: float = 0.0
+## Şu anki yay için limit hız (m/sn, düzlükte INF) ve otomatik pilotun hedef hızı.
+var corner_limit_speed: float = INF
+var auto_target_speed: float = 0.0
+## Bu tick'te lastiğin taşıyamadığı yanal ivme (m/sn², 0 = kayma yok).
+var understeer_excess: float = 0.0
+var surface: int = CarPhysics.Surface.ASPHALT
+var is_on_grass: bool = false
+var is_at_track_limit: bool = false
+## Pist dışına çıkış kayıtları: {"lap", "distance", "race_time", "side"} (ileride ceza sistemi).
+var track_limit_events: Array[Dictionary] = []
+var _rumble_intensity: float = 0.0
+
+# Görsel interpolasyon (fizik 60 Hz, ekran daha sık olabilir).
+## Kameranın kullandığı, iki fizik tick'i arasında interpolasyonlu pist mesafesi / yatay konum.
+var visual_distance: float = 0.0
+var visual_lateral: float = 0.0
+var _xf_prev: Transform3D = Transform3D.IDENTITY
+var _xf_curr: Transform3D = Transform3D.IDENTITY
+var _vis_dist_prev: float = 0.0
+var _vis_dist_curr: float = 0.0
+var _vis_lat_prev: float = 0.0
+var _vis_lat_curr: float = 0.0
+
 
 func _init() -> void:
 	_rng.randomize()
+	physics = CarPhysics.get_shared()
 	visual = F1CarVisual.new()
 	visual.name = "Visual"
 	add_child(visual)
@@ -453,6 +493,8 @@ func place_at(start_distance: float, start_lateral: float, speed: float) -> void
 	distance_on_track = spline.wrap_distance(start_distance) if spline != null else start_distance
 	lateral_pos = clampf(start_lateral, -1.0, 1.0)
 	lateral_velocity = 0.0
+	_reset_turn_physics()
+	track_limit_events.clear()
 	current_speed = maxf(speed, 0.0)
 	current_lap = 1
 	current_lap_time = 0.0
@@ -710,14 +752,18 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 	elif ai_driver != null:
 		steer = ai_driver.compute_steer_input(self, all_cars, spline, dt)
 	steer_input = clampf(steer, -1.0, 1.0)
+	# turn-physics: tek kontrol girdisi katmanı. Gaz/fren aşağıda otomatik pilottan dolar.
+	controls.steer = steer_input
+	controls.manual_slow = is_player and not has_finished and input_enabled and not is_out_of_play() \
+		and InputMap.has_action("slow_down") and Input.is_action_pressed("slow_down")
 	if is_retired:
 		# Yarış dışı araç pist kenarına çekilip durur.
 		lateral_velocity = 0.0
+		slide_velocity = 0.0
 		lateral_pos = move_toward(lateral_pos, 1.0 if lateral_pos >= 0.0 else -1.0, dt * 0.8)
 	elif is_in_pit():
 		lateral_velocity = 0.0
-	else:
-		_apply_steering(dt)
+		slide_velocity = 0.0
 
 	if tire_wear_enabled:
 		_refresh_tire_modifiers()
@@ -732,19 +778,33 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 		elif pit_state != PitState.ON_TRACK:
 			_update_pit_speed(dt)
 		else:
-			_update_speed(dt)
+			_update_on_track(dt)
 		_advance(dt)
 		if tire_wear_enabled:
 			_update_pit_state(previous_distance, dt)
 	else:
 		current_speed = 0.0
 		is_braking = false
+	_update_surface_state()
 
-	_update_transform()
-	visual.set_kerb_vibration(1.0 if is_on_kerb and current_speed > 5.0 else 0.0)
+	# Fizik durumu kaydedilir; ekrana update_visual (_process) interpolasyonla çizer.
+	_update_transform(false)
+
+
+## Görsel güncelleme (_process): iki fizik tick'i arasında interpolasyon + görsel efektler.
+## Fiziği okumaz/değiştirmez (deterministik fizikten bağımsız).
+func update_visual(delta: float) -> void:
+	if spline == null:
+		return
+	var fraction: float = clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	if is_inside_tree():
+		global_transform = _xf_prev.interpolate_with(_xf_curr, fraction)
+	visual_distance = spline.wrap_distance(_vis_dist_prev + spline.distance_delta(_vis_dist_prev, _vis_dist_curr) * fraction)
+	visual_lateral = lerpf(_vis_lat_prev, _vis_lat_curr, fraction)
+	visual.set_kerb_vibration(minf(_rumble_intensity, 1.0))
 	# multipliers.is_card_boosting (+ süreli add_modifier hız etkileri) -> arka ERS ışığı.
 	visual.set_pit_limiter_active(is_in_pit())
-	visual.update_visuals(dt, current_speed, steer_input, is_braking, is_overtake_mode, is_card_boosting(), is_on_kerb)
+	visual.update_visuals(delta, current_speed, steer_input, is_braking, is_overtake_mode, is_card_boosting(), is_on_kerb)
 
 
 ## Hava koridoru, otomatik Overtake (DRS+ERS), savunma/bloklama ve yan yana temas.
@@ -846,7 +906,8 @@ func process_car_interactions(other_cars: Array[F1Car], delta: float) -> void:
 			var share: float = 0.5
 			if absf(other.lateral_pos) >= 0.999 and signf(other.lateral_pos) == -direction:
 				share = 1.0
-			lateral_pos = clampf(lateral_pos + direction * penetration * share / _usable_half_width, -1.0, 1.0)
+			# turn-physics: temas aracı kerb'e / çime itebilir; yalnızca pist sınırı (bariyer) durdurur.
+			lateral_pos = _clamp_to_track_limits(lateral_pos + direction * penetration * share / _usable_half_width)
 			if signf(lateral_velocity) != direction:
 				lateral_velocity = direction * 1.2
 			_contact_timer = 0.3
@@ -901,35 +962,23 @@ func _update_modifiers(dt: float) -> void:
 			active_modifiers.remove_at(i)
 
 
-func _apply_steering(dt: float) -> void:
-	var speed_ratio: float = clampf(current_speed / LATERAL_SPEED_REF, 0.0, 1.0)
-	var max_lateral: float = lerpf(LATERAL_SPEED_LOW, LATERAL_SPEED_HIGH, speed_ratio) * _card_agility_mult * _part_agility_mult
-	if current_speed < 1.0:
-		max_lateral = 0.0
-	if absf(steer_input) > 0.02:
-		lateral_velocity = move_toward(lateral_velocity, steer_input * max_lateral, LATERAL_ACCEL * _card_agility_mult * _part_agility_mult * dt)
-	else:
-		# Tuş bırakıldığında araç olduğu yerde kalır (şeride/merkeze çekilmez).
-		lateral_velocity = move_toward(lateral_velocity, 0.0, LATERAL_RELEASE_DECEL * _card_agility_mult * _part_agility_mult * dt)
-	var lateral_cap: float = LATERAL_SPEED_HIGH * 1.2 * _card_agility_mult * _part_agility_mult
-	lateral_velocity = clampf(lateral_velocity, -lateral_cap, lateral_cap)
-
-	lateral_pos += lateral_velocity / _usable_half_width * dt
-	if lateral_pos > 1.0:
-		lateral_pos = 1.0
-		lateral_velocity = minf(lateral_velocity, 0.0)
-	elif lateral_pos < -1.0:
-		lateral_pos = -1.0
-		lateral_velocity = maxf(lateral_velocity, 0.0)
-	is_on_kerb = absf(lateral_pos) > KERB_THRESHOLD
-
-
-func _update_speed(dt: float) -> void:
+# ==============================================================================
+# TURN-PHYSICS — PİST ÜSTÜ ADIM
+# ==============================================================================
+## Pist üstü bir sabit tick:
+##   1) CarPhysics ileri tahmin → gerçek yay yarıçapından hedef hız (otomatik gaz/fren için)
+##   2) Bayrak / Güvenlik Aracı / pit / finiş sınırları hedefe üst sınır olarak uygulanır
+##   3) Kontrol katmanı: otomatik pilot gaz/freni doldurur; oyuncu düzlükte "Yavaşla" ekleyebilir
+##   4) Yatay adım (direksiyon + understeer + pist sınırı), sonra boyuna adım (gaz/fren + kayıplar)
+func _update_on_track(dt: float) -> void:
 	var top: float = get_effective_top_speed()
 	# Fren: pilot pasifi + Karbon Fren Diskleri kartı fren noktasını geciktirir.
-	var decel: float = BASE_BRAKE_DECEL * get_modifier_multiplier("braking") * (1.0 + _part_late_braking + _card_late_braking) * _tire_brake_mult
-	var corner_scale: float = minf(_part_corner_mult * _card_corner_mult * _get_clean_air_mult(), MAX_TOTAL_CORNER_MULT) * get_modifier_multiplier("cornering") * pace_multiplier * cornering_multiplier * _tire_corner_mult
-	var target: float = _compute_target_speed(top, corner_scale, decel)
+	var decel: float = physics.brake_decel * get_modifier_multiplier("braking") * (1.0 + _part_late_braking + _card_late_braking) * _tire_brake_mult
+	var corner_scale: float = get_corner_scale()
+	var mech_grip: float = float(_calibration.get("grip", MECHANICAL_GRIP))
+	var aero: float = float(_calibration.get("aero", 0.0))
+
+	var target: float = minf(top, physics.compute_target_speed(self, corner_scale, mech_grip, aero, decel, top, dt))
 	if has_finished:
 		target *= FINISHED_PACE_FACTOR
 	# Pit planlandıysa gerçek F1 gibi pit giriş çizgisine 80 km/s ile varacak şekilde önceden fren.
@@ -945,27 +994,27 @@ func _update_speed(dt: float) -> void:
 		var gap_error: float = spline.distance_delta(distance_on_track, safety_car_target_dist)
 		var convoy: float = safety_car_speed + clampf(gap_error * 0.7, -safety_car_speed * 0.7, SC_CATCHUP_SPEED)
 		target = minf(target, maxf(convoy, 0.0))
+	auto_target_speed = target
 
-	if current_speed > target + 0.05:
-		var corner_limited: bool = target < top - 0.5
-		if corner_limited:
-			current_speed = maxf(target, current_speed - decel * dt)
-			is_braking = true
-		else:
-			current_speed = maxf(target, current_speed - COAST_DECEL * dt)
-			is_braking = false
-	else:
-		is_braking = false
-		var accel_bonus: float = 0.0
-		if is_in_slipstream:
-			accel_bonus += SLIP_ACCEL_BONUS * slipstream_intensity * _card_slip_mult * _part_slip_mult * _drv_slip_mult
-		if is_overtake_mode:
-			accel_bonus += OVERTAKE_ACCEL_BONUS * _part_ers_power_mult
-		var launch: float = BASE_LAUNCH_ACCEL * _part_accel_mult * get_modifier_multiplier("acceleration") * (1.0 + accel_bonus) * _card_accel_mult * _get_driver_accel_mult() * _tire_accel_mult
-		current_speed = minf(target, current_speed + _accel_at(current_speed, top, launch) * dt)
+	# Kontrol katmanı (otomatik pilot). Gaz: tam gaz ivmesi × yüzey çekişi.
+	var accel_bonus: float = 0.0
+	if is_in_slipstream:
+		accel_bonus += SLIP_ACCEL_BONUS * slipstream_intensity * _card_slip_mult * _part_slip_mult * _drv_slip_mult
+	if is_overtake_mode:
+		accel_bonus += OVERTAKE_ACCEL_BONUS * _part_ers_power_mult
+	var launch: float = BASE_LAUNCH_ACCEL * _part_accel_mult * get_modifier_multiplier("acceleration") * (1.0 + accel_bonus) * _card_accel_mult * _get_driver_accel_mult() * _tire_accel_mult
+	var accel_now: float = _accel_at(current_speed, top, launch) * physics.get_traction(surface)
+	var brake_now: float = physics.available_brake_decel(self, decel, corner_scale, mech_grip, aero)
+	physics.fill_auto_controls(controls, current_speed, target, top, accel_now, brake_now, dt)
+	# Oyuncu "Yavaşla" (S / ↓): yalnızca düzlükte ve otomatik fren devrede değilken. Virajda yok sayılır.
+	if controls.manual_slow and controls.brake < 0.01 and physics.is_straight(spline, distance_on_track):
+		controls.throttle = 0.0
+		controls.brake = physics.manual_slow_brake
+	is_braking = controls.brake > 0.02
 
-	if is_on_kerb and current_speed > 0.0:
-		current_speed = maxf(current_speed - KERB_DRAG * _card_kerb_loss_mult * _part_kerb_loss_mult * _drv_kerb_loss_mult * dt, 0.0)
+	physics.step_lateral(self, dt, corner_scale, mech_grip, aero)
+	physics.step_longitudinal(self, dt, top, accel_now, brake_now, _card_kerb_loss_mult * _part_kerb_loss_mult * _drv_kerb_loss_mult)
+
 	if is_blocked and current_speed > _block_speed:
 		current_speed = _block_speed
 
@@ -979,28 +1028,64 @@ func _update_speed(dt: float) -> void:
 	_was_braking = is_braking
 
 
-## Mevcut nokta + ileri bakışlı fren zarfı: v_izin = sqrt(v_viraj² + 2·a_fren·s)
-func _compute_target_speed(top: float, corner_scale: float, decel: float) -> float:
-	var count: int = _corner_speeds.size()
-	if count == 0:
-		return top
-	var spacing: float = spline.get_sample_spacing()
-	var f: float = distance_on_track / spacing
-	var index: int = int(floor(f)) % count
-	var frac: float = f - floor(f)
-	var own: float = lerpf(_corner_speeds[index], _corner_speeds[(index + 1) % count], frac) * corner_scale
-	var target: float = minf(top, own)
-	var steps: int = int(ceil(BRAKE_LOOKAHEAD / spacing))
-	var two_decel: float = 2.0 * decel
-	for step: int in range(1, steps + 1):
-		var corner: float = minf(_corner_speeds[(index + step) % count] * corner_scale, top)
-		if corner >= target:
-			continue
-		var distance_ahead: float = float(step) * spacing - frac * spacing
-		var allowed: float = sqrt(corner * corner + two_decel * maxf(distance_ahead, 0.0))
-		if allowed < target:
-			target = allowed
-	return target
+## Viraj tutuş çarpanı: parça + kart + temiz hava (toplam en fazla 1.18x) · etkiler · pilot · lastik.
+func get_corner_scale() -> float:
+	return minf(_part_corner_mult * _card_corner_mult * _get_clean_air_mult(), MAX_TOTAL_CORNER_MULT) \
+		* get_modifier_multiplier("cornering") * pace_multiplier * cornering_multiplier * _tire_corner_mult
+
+
+## Direksiyon çevikliği (kart × parça).
+func get_agility_mult() -> float:
+	return _card_agility_mult * _part_agility_mult
+
+
+## Direksiyon (lateral_velocity) + understeer kayması (slide_velocity) toplam yatay hız (m/sn).
+func get_total_lateral_velocity() -> float:
+	return lateral_velocity + slide_velocity
+
+
+func get_surface_name() -> String:
+	return CarPhysics.SURFACE_NAMES[clampi(surface, 0, CarPhysics.SURFACE_NAMES.size() - 1)]
+
+
+## Yüzey tespiti + sinyaller (surface_changed, kerb_rumble, track_limits_exceeded).
+func _update_surface_state() -> void:
+	var new_surface: int = CarPhysics.Surface.ASPHALT
+	if not is_out_of_play() and spline != null:
+		new_surface = physics.surface_at(spline, distance_on_track, lateral_pos)
+	if new_surface != surface:
+		var previous: int = surface
+		surface = new_surface
+		is_on_kerb = surface == CarPhysics.Surface.KERB
+		is_on_grass = surface == CarPhysics.Surface.GRASS
+		surface_changed.emit(self, surface)
+		if is_on_grass and previous != CarPhysics.Surface.GRASS and race_started and not has_finished:
+			var side: int = 1 if lateral_pos >= 0.0 else -1
+			track_limit_events.append({"lap": current_lap, "distance": distance_on_track, "race_time": race_clock, "side": side})
+			track_limits_exceeded.emit(self, distance_on_track, side)
+	var rumble: float = physics.rumble_intensity(surface, current_speed)
+	if absf(rumble - _rumble_intensity) > 0.05 or ((rumble == 0.0) != (_rumble_intensity == 0.0)):
+		_rumble_intensity = rumble
+		kerb_rumble.emit(self, rumble)
+
+
+func _clamp_to_track_limits(lat: float) -> float:
+	var side: float = 1.0 if lat >= 0.0 else -1.0
+	var limit: float = spline.get_track_limit_lateral(distance_on_track, side)
+	return clampf(lat, -limit, limit)
+
+
+func _reset_turn_physics() -> void:
+	slide_velocity = 0.0
+	path_curvature = 0.0
+	corner_limit_speed = INF
+	understeer_excess = 0.0
+	is_at_track_limit = false
+	controls.reset()
+	surface = CarPhysics.Surface.ASPHALT
+	is_on_kerb = false
+	is_on_grass = false
+	_rumble_intensity = 0.0
 
 
 static func _accel_at(speed: float, top: float, launch_accel: float) -> float:
@@ -1053,21 +1138,42 @@ func _shift_distance(amount: float) -> void:
 	total_distance += amount
 
 
-func _update_transform() -> void:
+## Fizik durumundan dünya dönüşümü. teleport = true (yerleştirme / kayıt / kırmızı bayrak):
+## interpolasyon sıfırlanır ve düğüm hemen taşınır. false (fizik tick'i): yalnızca hedef kaydedilir,
+## ekrana update_visual çizer.
+func _update_transform(teleport: bool = true) -> void:
 	if spline == null:
 		return
 	var forward: Vector3 = spline.get_forward_at(distance_on_track)
-	var world_position: Vector3 = spline.get_world_position(distance_on_track, lateral_pos, TrackSpline.CAR_TRACK_MARGIN)
+	# turn-physics: kerb / çimde |lat| > 1 olabilir — kırpmasız konum.
+	var world_position: Vector3 = spline.get_world_position_free(distance_on_track, lateral_pos, TrackSpline.CAR_TRACK_MARGIN)
 	if pit_blend > 0.0:
 		var lane: Vector3 = spline.get_pit_lane_position(distance_on_track)
 		lane.y = world_position.y
 		world_position = world_position.lerp(lane, clampf(pit_blend, 0.0, 1.0))
-	var heading: float = clampf(atan2(lateral_velocity, maxf(current_speed, 6.0)), -0.3, 0.3)
+	var heading: float = clampf(atan2(get_total_lateral_velocity(), maxf(current_speed, 6.0)), -0.3, 0.3)
 	var orient: Basis = Basis(Vector3.UP, -heading) * Basis.looking_at(forward, Vector3.UP)
-	if is_inside_tree():
-		global_transform = Transform3D(orient, world_position)
+	var xf: Transform3D = Transform3D(orient, world_position)
+	if teleport:
+		_xf_prev = xf
+		_xf_curr = xf
+		_vis_dist_prev = distance_on_track
+		_vis_dist_curr = distance_on_track
+		_vis_lat_prev = lateral_pos
+		_vis_lat_curr = lateral_pos
+		visual_distance = distance_on_track
+		visual_lateral = lateral_pos
+		if is_inside_tree():
+			global_transform = xf
+		else:
+			transform = xf
 	else:
-		transform = Transform3D(orient, world_position)
+		_xf_prev = _xf_curr
+		_xf_curr = xf
+		_vis_dist_prev = _vis_dist_curr
+		_vis_dist_curr = distance_on_track
+		_vis_lat_prev = _vis_lat_curr
+		_vis_lat_curr = lateral_pos
 
 
 # ==============================================================================
@@ -1310,6 +1416,7 @@ func apply_gp_car_snapshot(snap: Dictionary) -> void:
 	distance_on_track = spline.wrap_distance(float(snap.get("distance_on_track", distance_on_track))) if spline != null else float(snap.get("distance_on_track", 0.0))
 	current_lap = int(snap.get("current_lap", current_lap))
 	lateral_pos = clampf(float(snap.get("lateral_pos", lateral_pos)), -1.0, 1.0)
+	_reset_turn_physics()
 	current_speed = float(snap.get("current_speed", 0.0))
 	race_clock = float(snap.get("race_clock", race_clock))
 	current_lap_time = float(snap.get("current_lap_time", 0.0))
@@ -1408,6 +1515,7 @@ func prepare_red_flag_restart(grid_dist: float, grid_lat: float, new_compound: i
 	distance_on_track = spline.wrap_distance(total_distance)
 	lateral_pos = clampf(grid_lat, -1.0, 1.0)
 	lateral_velocity = 0.0
+	_reset_turn_physics()
 	current_speed = 0.0
 	is_overtake_mode = false
 	overtake_timer = 0.0
