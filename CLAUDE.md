@@ -56,6 +56,10 @@
   aşabilir (sınır `TrackSpline.get_track_limit_lateral`). Araç fiziği **yalnızca `_physics_process`'te** (sabit 60 Hz,
   deterministik); görsel `F1Car.update_visual` ile `_process`'te interpolasyonlu, kamera `visual_distance/visual_lateral` okur.
   Sinyaller: `surface_changed`, `kerb_rumble`, `track_limits_exceeded` (+ `track_limit_events` kaydı).
+- **Yatay sürtünme (yatay-scrub dalı):** gerçek yatay hız (lat − önceki_lat)·yarı_genişlik/dt (understeer kayması hariç,
+  1 tick gecikmeli) → sürtünme ivmesi k·v² (k_düzlük 0.04 → k_viraj 0.07, pist merkez yarıçapı 1000→250 m) +
+  geçici tavan hedef·(1 − c·(|v|−1 m/sn)); hız tavanın üstündeyse gaz kesilir, fren YAPILMAZ. Alanlar `F1Car.scrub_*`,
+  katsayılar CarPhysics "Yatay Sürtünme" grubu. Debug göstergesi `ScrubDebugOverlay` (`debug_scrub_overlay` ile kapatılır).
 
 ## Test yöntemi
 - Derleme kontrolü:
