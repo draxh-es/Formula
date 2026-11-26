@@ -77,10 +77,12 @@ static var _shared: CarPhysics = null
 ## Tahminde oyuncunun o anki direksiyon girdisini sürdüreceği varsayılan süre (sn); sonra bırakır.
 ## "Hedef ofset" = bu sürenin sonunda aracın duracağı yatay konum.
 @export var steer_hold_time: float = 0.4
+## AI: tahmin bu mesafe içinde (m) direksiyon tahmininden AI'ın planladığı çizgiye geçer.
+@export var plan_blend_distance: float = 20.0
 ## Otomatik pilot limit hızın bu oranını hedefler (küçük güvenlik payı).
 @export var target_margin: float = 0.97
-## Fren zarfında kullanılan fren oranı (frenin virajdan önce bitmesi için < 1).
-@export var envelope_brake_factor: float = 0.85
+## Fren zarfında kullanılan fren oranı (sürtünme çemberi ayrıca hesaba katılır; < 1 ek güvenlik payı).
+@export var envelope_brake_factor: float = 1.0
 ## Otomatik hedef hız bunun altına inmez (m/sn).
 @export var min_target_speed: float = 10.0
 ## Azami hızın üstündeyken (hava koridoru / DRS bitince) süzülme yavaşlaması (m/sn²).
@@ -245,7 +247,7 @@ func limit_speed(curvature: float, surface_grip: float, corner_scale: float, mec
 ##    Merkez çizginin kendi eğriliği pist kalibrasyonundaki yumuşatılmış değerden gelir; böylece pist
 ##    ortasından giden araç kalibre tur süresini tutturur, spline'ın küçük köşe titreşimleri iki
 ##    çemberde aynı olduğundan birbirini götürür. Dış-iç-dış çizgi κ_yol'u küçültür → daha yüksek limit.
-## 3) Noktanın yüzey tutuşu → v_limit;  v_izinli = sqrt(v_limit² + 2 · a_fren · mesafe); en küçüğü hedef.
+## 3) Noktanın yüzey tutuşu → v_limit; geriye doğru fren zarfı (sürtünme çemberli) → hedef hız.
 ## İlk yay (mesafe 0) aracın ŞU AN çizdiği yaydır: oyuncu aniden içe kırarsa limit birden düşer,
 ## fren buna yetişemezse araç dışa kayar (understeer).
 func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aero: float, decel: float, top: float, dt: float) -> float:
@@ -264,6 +266,10 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	var limit_pos: float = spline.get_track_limit_lateral(d0, 1.0) * usable
 	var limit_neg: float = -spline.get_track_limit_lateral(d0, -1.0) * usable
 	var steering: bool = absf(steer) > 0.02
+	# AI planı (oyuncu ve komut dosyalı test sürücüleri için null).
+	var plan: F1AIDriver = null
+	if not car.is_player and car.ai_driver != null and car.ai_driver.has_plan():
+		plan = car.ai_driver
 
 	var step: float = arc_step
 	var count: int = maxi(2, int(ceil(lookahead_distance / step)))
@@ -283,8 +289,20 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	spline.get_fine_frame(d0, centers, rights, 0)
 	lats[0] = n
 
-	var two_decel: float = 2.0 * decel * envelope_brake_factor
-	var target: float = top
+	# Limit payı: oyuncu target_margin; AI sürücü becerisine göre (Çaylak daha temkinli).
+	var margin: float = car.get_target_margin()
+	var brake_env: float = decel * envelope_brake_factor
+	# Ne kadar ileri bakılmalı: kabaca şimdiki hız + 15 m/sn'den, sürtünme çemberinin bıraktığı
+	# ortalama frenle (~%60) durulabilecek mesafe. Daha ötesi bu tick'in hedefini değiştiremez.
+	var reach_speed: float = minf(top, car.current_speed + 15.0)
+	var reach_distance: float = reach_speed * reach_speed / (2.0 * brake_env * 0.6)
+	var v_limits: PackedFloat32Array = PackedFloat32Array()
+	var kappas: PackedFloat32Array = PackedFloat32Array()
+	var grips: PackedFloat32Array = PackedFloat32Array()
+	v_limits.resize(count + 1)
+	kappas.resize(count + 1)
+	grips.resize(count + 1)
+	var last: int = 0
 	var kappa_now: float = 0.0
 	for k: int in range(1, count + 2):
 		# Tahmini yatay hareket (oturduysa ofset sabit, entegrasyon atlanır).
@@ -304,7 +322,12 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 				t += h
 			settled = lat_v == 0.0 and (not steering or t >= steer_hold_time)
 		spline.get_fine_frame(d0 + float(k) * step, centers, rights, k)
-		lats[k] = n
+		# AI: tahmin kendi planına (yarış çizgisi) ~plan_blend_distance içinde geçer; oyuncu: direksiyon tahmini.
+		var predicted: float = n
+		if plan != null:
+			var w: float = clampf(float(k) * step / plan_blend_distance, 0.0, 1.0)
+			predicted = clampf(lerpf(n, plan.get_planned_lat(d0 + float(k) * step) * usable, w), limit_neg, limit_pos)
+		lats[k] = predicted
 		if k < 2:
 			continue
 
@@ -318,20 +341,29 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 		var grip: float = grip_asphalt
 		if absf(lat_norm) > asphalt_limit:
 			grip = get_surface_grip(surface_at(spline, dist_j, lat_norm))
-		var v_limit: float = limit_speed(kappa, grip, corner_scale, mech_grip, aero) * target_margin
+		var v_limit: float = minf(limit_speed(kappa, grip, corner_scale, mech_grip, aero) * margin, top)
 		if j == 1:
 			kappa_now = kappa
 			car.corner_limit_speed = v_limit
-		# Bu yayın başladığı noktaya kalan mesafe (ilk yay = şu an: mesafe 0).
-		var distance_ahead: float = float(j - 1) * step
-		if v_limit < INF:
-			var allowed: float = sqrt(v_limit * v_limit + two_decel * distance_ahead)
-			if allowed < target:
-				target = allowed
-		# Erken çıkış: v_limit >= 0 olduğundan ilerideki her nokta için v_izinli >= sqrt(2·a·s).
-		# Bu değer hedefi geçtiyse daha ileri bakmaya gerek yok (performans; sonuç değişmez).
-		if two_decel * float(j) * step >= target * target:
+		v_limits[j] = v_limit
+		kappas[j] = absf(kappa)
+		grips[j] = grip
+		last = j
+		if float(j - 1) * step >= reach_distance:
 			break
+
+	# Geriye doğru fren zarfı (tur simülasyonu yöntemi), sürtünme çemberiyle:
+	#   v_izin(j) = min( v_limit(j),  sqrt( v_izin(j+1)² + 2 · a_fren(j) · adım ) )
+	#   a_fren(j) = a_fren · yüzey · max( sqrt(1 - kullanım²), taban ),  kullanım = v² · κ / a_max(v)
+	# Böylece otomatik fren, viraj içinde (lastik yanal yükteyken) frenin zayıflayacağını bilerek
+	# daha erken başlar; keskinleşen virajlara (Monaco tipi) yetişir.
+	var allowed: float = v_limits[last]
+	for j: int in range(last - 1, 0, -1):
+		var a_max: float = max_lateral_accel(allowed, grips[j], corner_scale, mech_grip, aero)
+		var usage: float = clampf(allowed * allowed * kappas[j] / maxf(a_max, 0.1), 0.0, 1.0)
+		var a_brake: float = brake_env * grips[j] * maxf(sqrt(1.0 - usage * usage), combined_brake_floor)
+		allowed = minf(v_limits[j], sqrt(allowed * allowed + 2.0 * a_brake * step))
+	var target: float = minf(allowed, top)
 
 	# Anlık yay eğriliği: üstel yumuşatma (sabit tick → deterministik).
 	var alpha: float = 1.0 - exp(-dt / maxf(curvature_smoothing_time, 0.001))

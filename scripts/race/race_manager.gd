@@ -323,9 +323,14 @@ func _read_config() -> void:
 			"ai_pace_min": float(_career_stage_data["ai_pace_min"]),
 			"ai_pace_max": float(_career_stage_data["ai_pace_max"]),
 			"boss_driver_id": String(_career_stage_data["boss_driver_id"]),
+			"ai_skill": F1AIDriver.skill_for_career_stage(int(_career_stage_data["stage"])),
 		}
 	elif race_type == "league":
 		_grid_options = LeagueManager.get_league_ai_pace_range(GameState.get_current_league_index())
+		_grid_options["ai_skill"] = F1AIDriver.skill_for_league(GameState.get_current_league_index())
+	else:
+		# Gerçek GP (ve diğerleri): tempo gerçek F1 değerleri, sürüş becerisi oyuncunun ligine göre.
+		_grid_options["ai_skill"] = F1AIDriver.skill_for_league(GameState.get_current_league_index())
 
 
 func _create_grid() -> void:
@@ -870,7 +875,7 @@ func _build_hud() -> void:
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
-	var hint: Label = UiKit.make_label("A/D veya ←/→: Serbest Sürüş  |  S / ↓: Yavaşla (düzlükte)  |  TAB: Tam Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
+	var hint: Label = UiKit.make_label("A/D, ←/→: Sürüş  |  S, ↓: Yavaşla  |  TAB: Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
 	hint.set_anchor(SIDE_TOP, 1.0)
 	hint.set_anchor(SIDE_BOTTOM, 1.0)
 	hint.offset_left = 18.0
@@ -1412,12 +1417,17 @@ func _make_mode_badge_label() -> Label:
 			var boss: Dictionary = DriverDatabase.get_driver_by_id(String(_career_stage_data["boss_driver_id"]))
 			var boss_name: String = DriverDatabase.get_short_display_name(boss) if not boss.is_empty() else "Boss"
 			return UiKit.make_label("★ BOSS: %s • HEDEF: 1. SIRA" % boss_name, 12, Color(1.0, 0.8, 0.18), true)
-		return UiKit.make_label("KARİYER AŞAMA %d/%d • HEDEF: %s" % [int(_career_stage_data["stage"]), CareerDatabase.TOTAL_STAGES,
-			CareerDatabase.get_pass_text(_career_stage_data)], 12, UiKit.COLOR_PLAYER, true)
+		return UiKit.make_label("KARİYER %d/%d • HEDEF: %s • RAKİP: %s" % [int(_career_stage_data["stage"]), CareerDatabase.TOTAL_STAGES,
+			CareerDatabase.get_pass_text(_career_stage_data), _ai_skill_badge()], 12, UiKit.COLOR_PLAYER, true)
 	if race_type == "league":
 		var league: Dictionary = GameState.get_current_league()
-		return UiKit.make_label("%s LİGİ • %d TUR" % [_upper_tr(String(league.get("name", ""))), total_laps], 12, league.get("color", UiKit.COLOR_TEXT), true)
+		return UiKit.make_label("%s LİGİ • %d TUR • RAKİP: %s" % [_upper_tr(String(league.get("name", ""))), total_laps, _ai_skill_badge()], 12, league.get("color", UiKit.COLOR_TEXT), true)
 	return null
+
+
+## turn-physics: rakip AI sürüş becerisi seviyesi (büyük harf, ör. "ÇAYLAK").
+func _ai_skill_badge() -> String:
+	return _upper_tr(F1AIDriver.get_skill_level_name(float(_grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL))))
 
 
 ## Ödül kutusu: kupa değişimi, lig yükselme şeridi, kariyer sonucu.

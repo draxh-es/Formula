@@ -56,6 +56,12 @@
   aşabilir (sınır `TrackSpline.get_track_limit_lateral`). Araç fiziği **yalnızca `_physics_process`'te** (sabit 60 Hz,
   deterministik); görsel `F1Car.update_visual` ile `_process`'te interpolasyonlu, kamera `visual_distance/visual_lateral` okur.
   Sinyaller: `surface_changed`, `kerb_rumble`, `track_limits_exceeded` (+ `track_limit_events` kaydı).
+- **AI (ai-surus dalı):** yarış çizgisi `scripts/track/racing_line.gd` (`RacingLine.get_for(spline)`, pist başına bir kez,
+  ağırlıklı en az eğrilik + yatay hareket cezası). AI direksiyonu hedef yatay hız komutu (tam kırma yok); otomatik pilot
+  AI'da tahmini kendi planına (`F1AIDriver.get_planned_lat`) dayandırır. **Sürüş becerisi** `driving_skill` 0..1
+  (Çaylak/Amatör/Kulüp/Profesyonel/Elit): viraj limit payı 0.90→0.97 ve çizgi kullanımı %55→%100. Kariyer aşama 1→30 =
+  0→1, lig Bronz→Şampiyon = 0→1, Gerçek GP lige göre; boss +0.10; grid girdisinde `ai_skill`. Tempo (skill_pace)
+  aralıkları ayrıca aynen geçerli. Pist kalibrasyonu (`_simulate_lap`) da sürtünme çemberli fren kullanır.
 
 ## Test yöntemi
 - Derleme kontrolü:

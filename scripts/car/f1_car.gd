@@ -366,6 +366,8 @@ var is_at_track_limit: bool = false
 ## Pist dışına çıkış kayıtları: {"lap", "distance", "race_time", "side"} (ileride ceza sistemi).
 var track_limit_events: Array[Dictionary] = []
 var _rumble_intensity: float = 0.0
+var _target_tick: int = 0
+var _cached_physics_target: float = -1.0
 
 # Görsel interpolasyon (fizik 60 Hz, ekran daha sık olabilir).
 ## Kameranın kullandığı, iki fizik tick'i arasında interpolasyonlu pist mesafesi / yatay konum.
@@ -978,7 +980,14 @@ func _update_on_track(dt: float) -> void:
 	var mech_grip: float = float(_calibration.get("grip", MECHANICAL_GRIP))
 	var aero: float = float(_calibration.get("aero", 0.0))
 
-	var target: float = minf(top, physics.compute_target_speed(self, corner_scale, mech_grip, aero, decel, top, dt))
+	# Performans (22 araç): AI araçları ileri tahmini iki tick'te bir yapar (grid sırasına göre dönüşümlü,
+	# deterministik); aradaki tick'te son hedef kullanılır. Oyuncu her tick hesaplar.
+	_target_tick += 1
+	var physics_target: float = _cached_physics_target
+	if is_player or _cached_physics_target < 0.0 or (_target_tick + grid_position) % 2 == 0:
+		physics_target = physics.compute_target_speed(self, corner_scale, mech_grip, aero, decel, top, dt * (1.0 if is_player else 2.0))
+		_cached_physics_target = physics_target
+	var target: float = minf(top, physics_target)
 	if has_finished:
 		target *= FINISHED_PACE_FACTOR
 	# Pit planlandıysa gerçek F1 gibi pit giriş çizgisine 80 km/s ile varacak şekilde önceden fren.
@@ -1034,6 +1043,16 @@ func get_corner_scale() -> float:
 		* get_modifier_multiplier("cornering") * pace_multiplier * cornering_multiplier * _tire_corner_mult
 
 
+## Otomatik pilotun viraj limit payı: oyuncu CarPhysics.target_margin; AI sürücü becerisine göre
+## (Çaylak 0.90 → Elit 0.97). Fizik aynıdır, yalnızca sürücünün ne kadar zorladığı değişir.
+func get_target_margin() -> float:
+	if not is_player and ai_driver != null:
+		# Dar sokak pistinde (duvarlar arası, kaçış alanı az) AI biraz daha temkinli.
+		var street_caution: float = 0.02 if spline != null and spline.is_street_circuit() else 0.0
+		return minf(ai_driver.corner_margin, physics.target_margin) - street_caution
+	return physics.target_margin
+
+
 ## Direksiyon çevikliği (kart × parça).
 func get_agility_mult() -> float:
 	return _card_agility_mult * _part_agility_mult
@@ -1076,6 +1095,8 @@ func _clamp_to_track_limits(lat: float) -> float:
 
 
 func _reset_turn_physics() -> void:
+	_cached_physics_target = -1.0
+	_target_tick = 0
 	slide_velocity = 0.0
 	path_curvature = 0.0
 	corner_limit_speed = INF
@@ -1700,7 +1721,11 @@ static func _simulate_lap(kappas: PackedFloat32Array, spacing: float, top: float
 		for i: int in range(count - 1, -1, -1):
 			var j: int = (i + 1) % count
 			var v_next: float = speeds[j]
-			var allowed: float = sqrt(v_next * v_next + 2.0 * BASE_BRAKE_DECEL * spacing)
+			# turn-physics: viraj içinde fren, lastiğin yanal yüküyle sınırlı (sürtünme çemberi) — CarPhysics ile aynı kural,
+			# böylece kalibre tutuş, oyundaki otomatik pilotun gerçekten tutturacağı tur süresini verir.
+			var usage: float = clampf(v_next * v_next * kappas[i] / maxf(grip + aero * v_next * v_next, 0.1), 0.0, 1.0)
+			var brake: float = BASE_BRAKE_DECEL * maxf(sqrt(1.0 - usage * usage), CarPhysics.get_shared().combined_brake_floor)
+			var allowed: float = sqrt(v_next * v_next + 2.0 * brake * spacing)
 			if allowed < speeds[i]:
 				speeds[i] = allowed
 	var time: float = 0.0
