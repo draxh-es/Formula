@@ -34,7 +34,7 @@ func _ready() -> void:
 	panel.anchor_top = 0.5
 	panel.anchor_bottom = 0.5
 	panel.offset_left = 16.0
-	panel.offset_top = -10.0
+	panel.offset_top = 40.0
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
 	_label = Label.new()
