@@ -855,8 +855,8 @@ func _build_hud() -> void:
 	_driver_passive_label.set_anchor(SIDE_BOTTOM, 1.0)
 	_driver_passive_label.offset_left = -200.0
 	_driver_passive_label.offset_right = 200.0
-	_driver_passive_label.offset_top = -120.0
-	_driver_passive_label.offset_bottom = -96.0
+	_driver_passive_label.offset_top = -(RaceHUD.COCKPIT_BOTTOM_MARGIN + RaceHUD.COCKPIT_HEIGHT + 30.0)
+	_driver_passive_label.offset_bottom = -(RaceHUD.COCKPIT_BOTTOM_MARGIN + RaceHUD.COCKPIT_HEIGHT + 6.0)
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
