@@ -49,6 +49,8 @@ var driver_mastery_levels: Dictionary = {"oliver_bearman": 1}
 var active_driver_id: String = "oliver_bearman"
 ## true: oyuncu aracı aktif pilotun takım/kask renkleri ve kısa koduyla yarışır; false: AutoRace kırmızısı.
 var use_driver_livery: bool = true
+## Görsel paket 3: oyuncu araç tasarımı (parça şekilleri + desen + renkler). CarDesignDatabase.sanitize_car_design biçimi.
+var car_design: Dictionary = CarDesignDatabase.default_car_design()
 
 # ------------------------------------------------------------------------------
 # Görevler, GP sezonu ve istatistikler
@@ -141,6 +143,7 @@ func reset_to_defaults(emit_signals: bool = true) -> void:
 	driver_mastery_levels = {GameConstants.STARTER_DRIVER_ID: 1}
 	active_driver_id = GameConstants.STARTER_DRIVER_ID
 	use_driver_livery = true
+	car_design = CarDesignDatabase.default_car_design()
 	owned_crates = {"part_standard": 1, "driver_standard": 1}
 	requested_menu_tab = ""
 
@@ -715,6 +718,14 @@ func set_use_driver_livery(enabled: bool) -> void:
 		return
 	use_driver_livery = enabled
 	EventBus.drivers_updated.emit()
+	EventBus.state_changed.emit()
+
+
+## Görsel paket 3: oyuncu araç tasarımını değiştirir (Tasarım Stüdyosu). Saf görseldir; statlara etkisi yoktur.
+## new_design: CarDesignDatabase.sanitize_car_design biçimi (eksik alanlar varsayılan).
+func set_car_design(new_design: Dictionary) -> void:
+	car_design = CarDesignDatabase.sanitize_car_design(new_design)
+	request_deferred_save()
 	EventBus.state_changed.emit()
 
 
@@ -1432,6 +1443,7 @@ func export_save_dictionary() -> Dictionary:
 		"driver_mastery_levels": driver_mastery_levels.duplicate(true),
 		"active_driver_id": active_driver_id,
 		"use_driver_livery": use_driver_livery,
+		"car_design": car_design.duplicate(true),
 		"owned_crates": owned_crates.duplicate(true),
 		"missions": missions.duplicate(true),
 		"gp_season_state": gp_season_state.duplicate(true),
@@ -1497,6 +1509,7 @@ func apply_save_dictionary(data: Dictionary) -> void:
 	var active: String = SaveManager.sanitize_string(data.get("active_driver_id", ""), "")
 	active_driver_id = active if unlocked_drivers.has(active) else GameConstants.STARTER_DRIVER_ID
 	use_driver_livery = SaveManager.sanitize_bool(data.get("use_driver_livery", true), true)
+	car_design = CarDesignDatabase.sanitize_car_design(data.get("car_design", {}))
 
 	var crates: Dictionary = SaveManager.sanitize_string_int_dict(data.get("owned_crates", {}), 0, 9999)
 	owned_crates = {}

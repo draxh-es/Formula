@@ -66,6 +66,8 @@ var mat_tire_ring: StandardMaterial3D = StandardMaterial3D.new()
 var mat_brake_disc: StandardMaterial3D = StandardMaterial3D.new()
 var mat_rain_light: StandardMaterial3D = StandardMaterial3D.new()
 var mat_ers: StandardMaterial3D = StandardMaterial3D.new()
+## Görsel paket 3: desen (pattern) vurgu rengi.
+var mat_accent: StandardMaterial3D = StandardMaterial3D.new()
 
 # ---- Hiyerarşi ----
 var chassis_root: Node3D
@@ -90,6 +92,9 @@ var _rw_tier: MeshInstance3D
 var _rw_edge: MeshInstance3D
 var _chassis_tier: MeshInstance3D
 var _ers_strips: Array[MeshInstance3D] = []
+var _design_instances: Array[MeshInstance3D] = []
+var _halo: MeshInstance3D
+var _pattern_mesh: MeshInstance3D
 var _sparks: GPUParticles3D
 
 var _wheel_angle: float = 0.0
@@ -127,6 +132,72 @@ func set_livery(primary_color: Color, secondary_color: Color, helmet_color: Colo
 	mat_primary.albedo_color = primary_color
 	mat_secondary.albedo_color = secondary_color
 	mat_helmet.albedo_color = helmet_color
+
+
+# ==============================================================================
+# GÖRSEL PAKET 3 — TASARIM SEÇENEKLERİ (saf görsel, performansa etkisi yok)
+# ==============================================================================
+## Tasarıma bağlı mesh tabanları → kullandıkları etiket harfleri.
+## n burun, s sidepod, e motor kapağı, f ön kanat, r arka kanat, w jant, p desen.
+const DESIGN_LETTERS: Dictionary = {
+	"chassis_primary": "nse", "chassis_secondary": "nse", "chassis_carbon": "nse", "chassis_dark": "s",
+	"fw_carbon": "f", "fw_flap_secondary": "f", "fw_tip_left": "f",
+	"rw_carbon": "r", "rw_primary": "r", "drs_flap": "r",
+	"pattern": "pnse",
+}
+const DESIGN_KEY_LETTERS: Dictionary = {
+	"n": "nose", "s": "sidepod", "e": "engine_cover", "f": "front_wing", "r": "rear_wing", "w": "wheel_cover", "p": "pattern",
+}
+
+var design: Dictionary = CarDesignDatabase.default_design()
+
+
+## Tasarımı uygular: ilgili mesh'ler etiketli paylaşımlı mesh'lerle değişir, Halo malzemesi ve desen güncellenir.
+func set_design(value: Dictionary) -> void:
+	design = CarDesignDatabase.sanitize(value)
+	for instance: MeshInstance3D in _design_instances:
+		var base: String = String(instance.get_meta("design_base", instance.name))
+		var letters: String = String(instance.get_meta("design_letters", ""))
+		instance.mesh = _get_cached_mesh(base + "@" + design_tag(design, letters))
+	match int(design.get("halo", 0)):
+		1:
+			_halo.material_override = mat_primary
+		2:
+			_halo.material_override = mat_titanium
+		_:
+			_halo.material_override = mat_carbon
+	_pattern_mesh.visible = int(design.get("pattern", 0)) > 0
+
+
+## Ana / ikincil / vurgu (desen) / kask renkleri.
+func set_design_colors(primary_color: Color, secondary_color: Color, accent_color: Color, helmet_color: Color) -> void:
+	set_livery(primary_color, secondary_color, helmet_color)
+	mat_accent.albedo_color = accent_color
+
+
+## "n1s2e0" biçiminde etiket (yalnızca verilen harfler).
+static func design_tag(design_value: Dictionary, letters: String) -> String:
+	var tag: String = ""
+	for i: int in range(letters.length()):
+		var letter: String = letters[i]
+		tag += "%s%d" % [letter, int(design_value.get(String(DESIGN_KEY_LETTERS.get(letter, "")), 0))]
+	return tag
+
+
+## "n1s2e0" → {"n": 1, "s": 2, "e": 0}
+static func _parse_tag(tag: String) -> Dictionary:
+	var result: Dictionary = {}
+	var i: int = 0
+	while i < tag.length():
+		var letter: String = tag[i]
+		i += 1
+		var digits: String = ""
+		while i < tag.length() and tag[i] >= "0" and tag[i] <= "9":
+			digits += tag[i]
+			i += 1
+		if not digits.is_empty():
+			result[letter] = digits.to_int()
+	return result
 
 
 ## Lastik yanak şeridi (Yumuşak kırmızı / Orta sarı / Sert beyaz; ileride Inter yeşil / Wet mavi).
@@ -295,6 +366,11 @@ func _setup_materials() -> void:
 	mat_ers.emission_enabled = true
 	mat_ers.emission = Color(0.3, 0.65, 1.0)
 	mat_ers.emission_energy_multiplier = 0.35
+	mat_accent.albedo_color = Color(1.0, 0.82, 0.1)
+	mat_accent.metallic = 0.3
+	mat_accent.roughness = 0.25
+	mat_accent.clearcoat_enabled = true
+	mat_accent.clearcoat = 0.8
 
 
 func _build() -> void:
@@ -311,6 +387,9 @@ func _build() -> void:
 	_add(chassis_root, "chassis_secondary", mat_secondary, false)
 	_add(chassis_root, "chassis_carbon", mat_carbon, true)
 	_add(chassis_root, "chassis_dark", mat_visor, false)
+	_halo = _add(chassis_root, "halo", mat_carbon, true)
+	_pattern_mesh = _add(chassis_root, "pattern", mat_accent, false)
+	_pattern_mesh.visible = false
 	_add(chassis_root, "helmet", mat_helmet, false)
 	_mirror_left = _add(chassis_root, "mirror_left", mat_carbon, false, true)
 	_tcam = _add(chassis_root, "tcam", mat_secondary, false, true)
@@ -391,6 +470,12 @@ func _add(parent: Node3D, key: String, material: Material, cast_shadow: bool, de
 	var instance: MeshInstance3D = MeshInstance3D.new()
 	instance.name = key
 	instance.mesh = _get_cached_mesh(key)
+	# Görsel paket 3: tasarıma bağlı parçalar set_design ile etiketli mesh alır.
+	var letters: String = String(DESIGN_LETTERS.get(key, "w" if key.begins_with("rim_") else ""))
+	if not letters.is_empty():
+		instance.set_meta("design_base", key)
+		instance.set_meta("design_letters", letters)
+		_design_instances.append(instance)
 	instance.material_override = material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if detail:
@@ -611,13 +696,10 @@ static func _create_mesh(key: String) -> Mesh:
 		"chassis_primary":
 			_nose_body(st, n)
 			# Monokok ön bölüm → kokpit
-			_taper(st, -1.35, -0.38, 0.34, 0.64, 0.30, 0.55, 0.22, 0.66)
+			_taper_arr(st, MONO_T)
 			_box(st, Vector3(0.64, 0.44, 0.44), Vector3(0.0, 0.44, -0.16))
 			# Coke-bottle motor kapağı (yüzgeçsiz tasarımda biraz daha alçak)
-			if e == 1:
-				_taper(st, 0.06, 1.90, 0.60, 0.24, 0.22, 0.76, 0.30, 0.47)
-			else:
-				_taper(st, 0.06, 1.90, 0.60, 0.24, 0.22, 0.80, 0.30, 0.50)
+			_taper_arr(st, _cover_t(e))
 			# Airbox / roll hoop gövdesi
 			_taper(st, -0.04, 0.42, 0.30, 0.22, 0.66, 0.98, 0.70, 0.90)
 			_sidepod_body(st, s)
@@ -675,6 +757,8 @@ static func _create_mesh(key: String) -> Mesh:
 			_sidepod_intakes(st, s)
 			_box(st, Vector3(0.20, 0.15, 0.03), Vector3(0.0, 0.84, -0.05))
 			_box(st, Vector3(0.20, 0.055, 0.03), Vector3(0.0, 0.735, -0.575))
+		"pattern":
+			_pattern(st, int(d.get("p", 0)), n, s, e)
 		"helmet":
 			_sphere(st, 0.135, Vector3(0.0, 0.72, -0.46))
 		"mirror_left":
@@ -803,13 +887,13 @@ static func _create_mesh(key: String) -> Mesh:
 				_box(st, Vector3(0.10, 0.03, 0.40), Vector3(-0.26 + 0.13 * float(i), 0.105, 0.0))
 			_cylinder(st, 0.05, 0.05, 0.12, 16, Vector3(0.0, 0.26, 0.10), Vector3.ZERO)
 		_:
-			_create_wheel_detail(st, key)
+			_create_wheel_detail(st, base, int(d.get("w", 0)))
 	return st.commit()
 
 
 ## "rim_front_L" (dış yüz aero jant kapağı + dönüşü gösteren kol + iç yüz koyu disk) veya
 ## "brake_rear_R" (göbeğin iç tarafındaki sabit karbon fren diski).
-static func _create_wheel_detail(st: SurfaceTool, key: String) -> void:
+static func _create_wheel_detail(st: SurfaceTool, key: String, w: int = 0) -> void:
 	var parts: PackedStringArray = key.split("_")
 	if parts.size() < 3:
 		_box(st, Vector3(0.01, 0.01, 0.01), Vector3.ZERO)
@@ -819,9 +903,37 @@ static func _create_wheel_detail(st: SurfaceTool, key: String) -> void:
 	var face: float = width * 0.5
 	var axis_rot: Vector3 = Vector3(0.0, 0.0, 90.0)
 	if parts[0] == "rim":
-		_cylinder(st, 0.25, 0.25, 0.014, 24, Vector3(outward * (face + 0.010), 0.0, 0.0), axis_rot)
-		_box(st, Vector3(0.012, 0.40, 0.045), Vector3(outward * (face + 0.019), 0.0, 0.0))
+		var x_face: float = outward * (face + 0.010)
+		var x_detail: float = outward * (face + 0.019)
+		# İç yüz koyu disk her tasarımda aynı.
 		_cylinder(st, 0.25, 0.25, 0.014, 24, Vector3(-outward * (face + 0.010), 0.0, 0.0), axis_rot)
+		match w:
+			1:
+				# 5 kollu açık jant: dış halka (ince disk) + göbek + 5 kol.
+				_cylinder(st, 0.25, 0.25, 0.006, 24, Vector3(outward * (face + 0.004), 0.0, 0.0), axis_rot)
+				_cylinder(st, 0.065, 0.065, 0.03, 16, Vector3(x_detail, 0.0, 0.0), axis_rot)
+				for k: int in range(5):
+					var a: float = TAU * float(k) / 5.0
+					_box(st, Vector3(0.016, 0.20, 0.05), Vector3(x_detail, cos(a) * 0.14, sin(a) * 0.14), Vector3(rad_to_deg(a), 0.0, 0.0))
+			2:
+				# Çift katmanlı kapak: dış disk + kabartmalı iç disk + 5 bijon.
+				_cylinder(st, 0.25, 0.25, 0.014, 24, Vector3(x_face, 0.0, 0.0), axis_rot)
+				_cylinder(st, 0.15, 0.15, 0.022, 20, Vector3(outward * (face + 0.024), 0.0, 0.0), axis_rot)
+				for k: int in range(5):
+					var b: float = TAU * float(k) / 5.0
+					_box(st, Vector3(0.018, 0.035, 0.035), Vector3(outward * (face + 0.038), cos(b) * 0.09, sin(b) * 0.09))
+				_box(st, Vector3(0.012, 0.44, 0.03), Vector3(x_detail, 0.0, 0.0))
+			3:
+				# 10 ince kollu hafif jant.
+				_cylinder(st, 0.25, 0.25, 0.006, 24, Vector3(outward * (face + 0.004), 0.0, 0.0), axis_rot)
+				_cylinder(st, 0.05, 0.05, 0.03, 16, Vector3(x_detail, 0.0, 0.0), axis_rot)
+				for k: int in range(10):
+					var c: float = TAU * float(k) / 10.0
+					_box(st, Vector3(0.012, 0.20, 0.018), Vector3(x_detail, cos(c) * 0.14, sin(c) * 0.14), Vector3(rad_to_deg(c), 0.0, 0.0))
+			_:
+				# Düz aero kapak + dönüşü gösteren kol.
+				_cylinder(st, 0.25, 0.25, 0.014, 24, Vector3(x_face, 0.0, 0.0), axis_rot)
+				_box(st, Vector3(0.012, 0.40, 0.045), Vector3(x_detail, 0.0, 0.0))
 	elif parts[0] == "brake":
 		_cylinder(st, 0.17, 0.17, 0.035, 20, Vector3(-outward * (face + 0.03), 0.0, 0.0), axis_rot)
 		_box(st, Vector3(0.05, 0.10, 0.08), Vector3(-outward * (face + 0.03), 0.10, 0.10))
@@ -930,3 +1042,405 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, center: Ve
 static func _make_transform(at: Vector3, rotation_deg: Vector3) -> Transform3D:
 	var euler: Vector3 = Vector3(deg_to_rad(rotation_deg.x), deg_to_rad(rotation_deg.y), deg_to_rad(rotation_deg.z))
 	return Transform3D(Basis.from_euler(euler), at)
+
+
+# ==============================================================================
+# GÖRSEL PAKET 3 — TASARIM GEOMETRİLERİ
+# Gövde parametreleri T = [z_ön, z_arka, gen_ön, gen_arka, y_ön_alt, y_ön_üst, y_arka_alt, y_arka_üst]
+# Sidepod parametreleri P = [z_ön, z_arka, x_ön_iç, x_ön_dış, y_ön_alt, y_ön_üst, x_arka_iç, x_arka_dış, y_arka_alt, y_arka_üst]
+# ==============================================================================
+const MONO_T: Array = [-1.35, -0.38, 0.34, 0.64, 0.30, 0.55, 0.22, 0.66]
+const NOSE_T: Array = [
+	[-2.42, -1.35, 0.13, 0.34, 0.20, 0.29, 0.30, 0.55],   # 0 Uzun İnce Burun
+	[-2.05, -1.35, 0.22, 0.34, 0.26, 0.37, 0.30, 0.55],   # 1 Kısa Küt Burun
+	[-2.45, -1.35, 0.30, 0.36, 0.18, 0.25, 0.30, 0.55],   # 2 Geniş Ördek Gagası
+	[-2.30, -1.35, 0.16, 0.34, 0.34, 0.44, 0.32, 0.56],   # 3 Yüksek Burun
+]
+## Sidepod gövde parçaları (her tasarım 1–2 parça). Alt panel _sidepod_body içinde.
+const POD_P: Array = [
+	[[-0.64, 1.30, 0.33, 0.76, 0.27, 0.58, 0.28, 0.46, 0.17, 0.40]],
+	[[-0.56, 1.20, 0.30, 0.54, 0.30, 0.52, 0.26, 0.36, 0.20, 0.36]],
+	[[-0.64, 0.15, 0.33, 0.76, 0.27, 0.62, 0.31, 0.70, 0.24, 0.60], [0.15, 1.30, 0.31, 0.70, 0.24, 0.60, 0.28, 0.44, 0.17, 0.27]],
+	[[-0.64, 1.30, 0.33, 0.76, 0.27, 0.50, 0.28, 0.46, 0.17, 0.36], [-0.64, 1.30, 0.70, 0.76, 0.50, 0.61, 0.42, 0.46, 0.36, 0.45]],
+]
+
+
+static func _cover_t(e: int) -> Array:
+	if e == 1:
+		return [0.06, 1.90, 0.60, 0.24, 0.22, 0.76, 0.30, 0.47]
+	return [0.06, 1.90, 0.60, 0.24, 0.22, 0.80, 0.30, 0.50]
+
+
+static func _nose_t(n: int) -> Array:
+	return NOSE_T[clampi(n, 0, NOSE_T.size() - 1)]
+
+
+static func _taper_arr(st: SurfaceTool, t: Array) -> void:
+	_taper(st, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7])
+
+
+## Bir yandaki sidepod parçası (P), side = -1 / +1.
+static func _pod_hexa(st: SurfaceTool, p: Array, side: float) -> void:
+	_hexa(st, [
+		Vector3(side * p[2], p[4], p[0]), Vector3(side * p[3], p[4], p[0]), Vector3(side * p[3], p[5], p[0]), Vector3(side * p[2], p[5], p[0]),
+		Vector3(side * p[6], p[8], p[1]), Vector3(side * p[7], p[8], p[1]), Vector3(side * p[7], p[9], p[1]), Vector3(side * p[6], p[9], p[1])])
+
+
+# ---------------------------------------------------------------- BURUN
+static func _nose_body(st: SurfaceTool, n: int) -> void:
+	_taper_arr(st, _nose_t(n))
+
+
+static func _nose_tip(st: SurfaceTool, n: int) -> void:
+	match n:
+		1:
+			_box(st, Vector3(0.23, 0.11, 0.05), Vector3(0.0, 0.315, -2.06))
+		2:
+			_box(st, Vector3(0.32, 0.035, 0.12), Vector3(0.0, 0.22, -2.42))
+		3:
+			_box(st, Vector3(0.17, 0.10, 0.08), Vector3(0.0, 0.39, -2.29))
+		_:
+			_box(st, Vector3(0.14, 0.05, 0.14), Vector3(0.0, 0.26, -2.40))
+
+
+# -------------------------------------------------------------- SIDEPOD
+static func _sidepod_body(st: SurfaceTool, s: int) -> void:
+	var pieces: Array = POD_P[clampi(s, 0, POD_P.size() - 1)]
+	for side: float in [-1.0, 1.0]:
+		for p: Variant in pieces:
+			_pod_hexa(st, p as Array, side)
+		# Undercut altındaki içe çekik alt panel (sıfır-pod tasarımında daha dar).
+		var w: float = 0.44 if s == 1 else 0.58
+		var top: float = 0.30 if s == 1 else 0.27
+		_hexa(st, [
+			Vector3(side * 0.30, 0.09, -0.40), Vector3(side * w, 0.09, -0.40), Vector3(side * (w + 0.04), top, -0.56), Vector3(side * 0.30, top, -0.56),
+			Vector3(side * 0.28, 0.09, 0.60), Vector3(side * (w - 0.02), 0.09, 0.60), Vector3(side * (w + 0.02), 0.22, 0.60), Vector3(side * 0.28, 0.22, 0.60)])
+
+
+static func _sidepod_stripes(st: SurfaceTool, s: int) -> void:
+	for side: float in [-1.0, 1.0]:
+		match s:
+			1:
+				_box(st, Vector3(0.10, 0.02, 1.0), Vector3(side * 0.41, 0.475, -0.02), Vector3(6.0, 0.0, 0.0))
+			2:
+				_box(st, Vector3(0.36, 0.02, 0.72), Vector3(side * 0.545, 0.618, -0.25), Vector3(1.5, 0.0, 0.0))
+			3:
+				_hexa(st, [
+					Vector3(side * 0.70, 0.612, -0.64), Vector3(side * 0.76, 0.612, -0.64), Vector3(side * 0.76, 0.628, -0.64), Vector3(side * 0.70, 0.628, -0.64),
+					Vector3(side * 0.42, 0.452, 1.30), Vector3(side * 0.46, 0.452, 1.30), Vector3(side * 0.46, 0.468, 1.30), Vector3(side * 0.42, 0.468, 1.30)])
+			_:
+				_box(st, Vector3(0.30, 0.02, 1.10), Vector3(side * 0.52, 0.56, -0.05), Vector3(5.0, 0.0, 0.0))
+
+
+static func _sidepod_frames(st: SurfaceTool, s: int) -> void:
+	for side: float in [-1.0, 1.0]:
+		match s:
+			1:
+				_box(st, Vector3(0.26, 0.03, 0.05), Vector3(side * 0.42, 0.525, -0.565))
+				_box(st, Vector3(0.26, 0.03, 0.05), Vector3(side * 0.42, 0.295, -0.565))
+			2:
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.625, -0.645))
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.265, -0.645))
+			3:
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.505, -0.645))
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.265, -0.645))
+			_:
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.585, -0.645))
+				_box(st, Vector3(0.45, 0.035, 0.05), Vector3(side * 0.545, 0.265, -0.645))
+
+
+static func _sidepod_intakes(st: SurfaceTool, s: int) -> void:
+	for side: float in [-1.0, 1.0]:
+		match s:
+			1:
+				_box(st, Vector3(0.22, 0.19, 0.03), Vector3(side * 0.42, 0.41, -0.57))
+			2:
+				_box(st, Vector3(0.40, 0.32, 0.03), Vector3(side * 0.545, 0.445, -0.65))
+			3:
+				_box(st, Vector3(0.40, 0.20, 0.03), Vector3(side * 0.545, 0.385, -0.65))
+			_:
+				_box(st, Vector3(0.40, 0.27, 0.03), Vector3(side * 0.545, 0.425, -0.65))
+
+
+# ------------------------------------------------------------- ÖN KANAT
+static func _front_wing_carbon(st: SurfaceTool, f: int) -> void:
+	# Öne ok şeklinde iki yarım ana plaka (kaşık kanatta uçlar yukarı kıvrık).
+	var roll: float = 7.0 if f == 1 else 0.0
+	var depth: float = 0.30 if f == 4 else 0.36
+	for side: float in [-1.0, 1.0]:
+		_box(st, Vector3(0.95, 0.03, depth), Vector3(side * 0.47, 0.10, -2.50), Vector3(0.0, side * -5.0, side * roll))
+	match f:
+		1:
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.87, 0.024, 0.15), Vector3(side * 0.435, 0.16, -2.36), Vector3(-16.0, 0.0, side * 7.0))
+		2:
+			_box(st, Vector3(1.74, 0.022, 0.12), Vector3(0.0, 0.145, -2.40), Vector3(-12.0, 0.0, 0.0))
+			_box(st, Vector3(1.72, 0.022, 0.12), Vector3(0.0, 0.19, -2.33), Vector3(-20.0, 0.0, 0.0))
+		3:
+			_box(st, Vector3(1.74, 0.026, 0.16), Vector3(0.0, 0.165, -2.36), Vector3(-22.0, 0.0, 0.0))
+		4:
+			_box(st, Vector3(1.74, 0.018, 0.10), Vector3(0.0, 0.135, -2.40), Vector3(-9.0, 0.0, 0.0))
+		_:
+			_box(st, Vector3(1.74, 0.024, 0.15), Vector3(0.0, 0.155, -2.36), Vector3(-16.0, 0.0, 0.0))
+	# Sağ uç plakası (sol taraf hasar için ayrı mesh) + burun altı çift pylon.
+	_front_wing_endplate(st, f, 1.0)
+	for side: float in [-1.0, 1.0]:
+		_box(st, Vector3(0.025, 0.12, 0.14), Vector3(side * 0.06, 0.16, -2.32))
+
+
+static func _front_wing_secondary(st: SurfaceTool, f: int) -> void:
+	match f:
+		1:
+			for side: float in [-1.0, 1.0]:
+				_box(st, Vector3(0.85, 0.022, 0.13), Vector3(side * 0.425, 0.225, -2.27), Vector3(-28.0, 0.0, side * 7.0))
+		2:
+			_box(st, Vector3(1.68, 0.02, 0.11), Vector3(0.0, 0.235, -2.27), Vector3(-30.0, 0.0, 0.0))
+			_box(st, Vector3(1.64, 0.02, 0.10), Vector3(0.0, 0.275, -2.21), Vector3(-38.0, 0.0, 0.0))
+		3:
+			_box(st, Vector3(1.70, 0.024, 0.14), Vector3(0.0, 0.235, -2.26), Vector3(-34.0, 0.0, 0.0))
+		4:
+			_box(st, Vector3(1.60, 0.015, 0.08), Vector3(0.0, 0.18, -2.31), Vector3(-14.0, 0.0, 0.0))
+		_:
+			_box(st, Vector3(1.70, 0.022, 0.13), Vector3(0.0, 0.215, -2.27), Vector3(-28.0, 0.0, 0.0))
+
+
+static func _front_wing_endplate(st: SurfaceTool, f: int, side: float) -> void:
+	match f:
+		1:
+			_box(st, Vector3(0.025, 0.26, 0.50), Vector3(side * 0.93, 0.20, -2.44), Vector3(0.0, side * -4.0, 0.0))
+			_box(st, Vector3(0.12, 0.014, 0.10), Vector3(side * 0.98, 0.24, -2.52), Vector3(0.0, 0.0, side * -20.0))
+		2:
+			_box(st, Vector3(0.025, 0.24, 0.52), Vector3(side * 0.93, 0.17, -2.44), Vector3(0.0, side * -4.0, 0.0))
+			_box(st, Vector3(0.12, 0.014, 0.10), Vector3(side * 0.98, 0.21, -2.52), Vector3(0.0, 0.0, side * -20.0))
+			_box(st, Vector3(0.10, 0.012, 0.09), Vector3(side * 0.98, 0.14, -2.48), Vector3(0.0, 0.0, side * -14.0))
+		3:
+			_box(st, Vector3(0.025, 0.36, 0.60), Vector3(side * 0.93, 0.21, -2.44), Vector3(0.0, side * -4.0, 0.0))
+			_box(st, Vector3(0.13, 0.014, 0.10), Vector3(side * 0.99, 0.27, -2.54), Vector3(0.0, 0.0, side * -22.0))
+			_box(st, Vector3(0.12, 0.014, 0.10), Vector3(side * 0.99, 0.17, -2.52), Vector3(0.0, 0.0, side * -18.0))
+		4:
+			_box(st, Vector3(0.025, 0.16, 0.40), Vector3(side * 0.93, 0.14, -2.46), Vector3(0.0, side * -4.0, 0.0))
+		_:
+			_box(st, Vector3(0.025, 0.24, 0.52), Vector3(side * 0.93, 0.17, -2.44), Vector3(0.0, side * -4.0, 0.0))
+			_box(st, Vector3(0.12, 0.014, 0.10), Vector3(side * 0.98, 0.21, -2.52), Vector3(0.0, 0.0, side * -20.0))
+
+
+# ----------------------------------------------------------- ARKA KANAT
+static func _rear_wing_carbon(st: SurfaceTool, r: int) -> void:
+	# Kuğu boynu dikmeleri (tek dikmeli tasarımda ortada tek kalın dikme).
+	if r == 3:
+		_beam(st, Vector3(0.0, 0.48, 2.12), Vector3(0.0, 0.90, 2.16), 0.032)
+		_beam(st, Vector3(0.0, 0.90, 2.16), Vector3(0.0, 1.0, 2.30), 0.03)
+		_beam(st, Vector3(0.0, 1.0, 2.30), Vector3(0.0, 0.955, 2.34), 0.028)
+	else:
+		for side: float in [-1.0, 1.0]:
+			_beam(st, Vector3(side * 0.06, 0.48, 2.15), Vector3(side * 0.06, 0.88, 2.18), 0.018)
+			_beam(st, Vector3(side * 0.06, 0.88, 2.18), Vector3(side * 0.06, 1.0, 2.30), 0.018)
+			_beam(st, Vector3(side * 0.06, 1.0, 2.30), Vector3(side * 0.06, 0.955, 2.34), 0.018)
+	# Beam wing (yüksek basmada çift, Monza'da ince).
+	if r == 2:
+		_box(st, Vector3(0.86, 0.016, 0.10), Vector3(0.0, 0.52, 2.36), Vector3(-6.0, 0.0, 0.0))
+	else:
+		_box(st, Vector3(0.86, 0.022, 0.14), Vector3(0.0, 0.52, 2.36), Vector3(-10.0, 0.0, 0.0))
+	if r == 1:
+		_box(st, Vector3(0.86, 0.022, 0.12), Vector3(0.0, 0.60, 2.32), Vector3(-14.0, 0.0, 0.0))
+	# Ana plaka.
+	match r:
+		1:
+			_box(st, Vector3(0.96, 0.045, 0.38), Vector3(0.0, 0.90, 2.30), Vector3(-14.0, 0.0, 0.0))
+		2:
+			_box(st, Vector3(0.96, 0.025, 0.22), Vector3(0.0, 0.94, 2.32), Vector3(-4.0, 0.0, 0.0))
+		_:
+			_box(st, Vector3(0.96, 0.035, 0.30), Vector3(0.0, 0.92, 2.30), Vector3(-8.0, 0.0, 0.0))
+	# Uç plakaları + kesikli alt bölüm.
+	var idx: int = clampi(r, 0, 3)
+	var ep_h: float = [0.46, 0.56, 0.40, 0.46][idx]
+	var ep_l: float = [0.66, 0.74, 0.56, 0.62][idx]
+	var ep_y: float = [0.74, 0.76, 0.76, 0.74][idx]
+	for side: float in [-1.0, 1.0]:
+		_box(st, Vector3(0.025, ep_h, ep_l), Vector3(side * 0.49, ep_y, 2.32))
+		_box(st, Vector3(0.025, 0.12, 0.42), Vector3(side * 0.49, 0.46, 2.42))
+		if r == 3:
+			# Yuvarlatılmış uç plakası ön köşesi.
+			_box(st, Vector3(0.025, 0.10, 0.22), Vector3(side * 0.49, 0.95, 2.04), Vector3(38.0, 0.0, 0.0))
+	# DRS aktüatörü.
+	_box(st, Vector3(0.05, 0.09, 0.05), Vector3(0.0, 0.99, 2.38))
+
+
+# ----------------------------------------------------------- DESENLER
+## Gövde (T) üst yüzünde ince şerit. xa0..xa1 (za'da) ve xb0..xb1 (zb'de): yarım genişlik oranı (-1..1).
+static func _top_strip(st: SurfaceTool, t: Array, za: float, zb: float, xa0: float, xa1: float, xb0: float, xb1: float) -> void:
+	za = clampf(za, t[0], t[1])
+	zb = clampf(zb, t[0], t[1])
+	if zb - za < 0.005:
+		return
+	var ka: float = (za - float(t[0])) / (float(t[1]) - float(t[0]))
+	var kb: float = (zb - float(t[0])) / (float(t[1]) - float(t[0]))
+	var ha: float = lerpf(t[2], t[3], ka) * 0.5
+	var hb: float = lerpf(t[2], t[3], kb) * 0.5
+	var ya: float = lerpf(t[5], t[7], ka) + 0.003
+	var yb: float = lerpf(t[5], t[7], kb) + 0.003
+	_hexa(st, [
+		Vector3(xa0 * ha, ya, za), Vector3(xa1 * ha, ya, za), Vector3(xa1 * ha, ya + 0.006, za), Vector3(xa0 * ha, ya + 0.006, za),
+		Vector3(xb0 * hb, yb, zb), Vector3(xb1 * hb, yb, zb), Vector3(xb1 * hb, yb + 0.006, zb), Vector3(xb0 * hb, yb + 0.006, zb)])
+
+
+## Gövde (T) yan yüzünde şerit. ya0..ya1 / yb0..yb1: alt → üst yükseklik oranı (0..1).
+static func _side_strip(st: SurfaceTool, t: Array, side: float, za: float, zb: float, ya0: float, ya1: float, yb0: float, yb1: float) -> void:
+	za = clampf(za, t[0], t[1])
+	zb = clampf(zb, t[0], t[1])
+	if zb - za < 0.005:
+		return
+	var ka: float = (za - float(t[0])) / (float(t[1]) - float(t[0]))
+	var kb: float = (zb - float(t[0])) / (float(t[1]) - float(t[0]))
+	var xa: float = side * (lerpf(t[2], t[3], ka) * 0.5 + 0.003)
+	var xb: float = side * (lerpf(t[2], t[3], kb) * 0.5 + 0.003)
+	_side_panel(st, side, za, zb, xa, xb, lerpf(t[4], t[6], ka), lerpf(t[5], t[7], ka), lerpf(t[4], t[6], kb), lerpf(t[5], t[7], kb), ya0, ya1, yb0, yb1)
+
+
+## Sidepod (P) dış yan yüzünde şerit (yükseklik oranları 0..1).
+static func _pod_side_strip(st: SurfaceTool, p: Array, side: float, za: float, zb: float, ya0: float, ya1: float, yb0: float, yb1: float) -> void:
+	za = clampf(za, p[0], p[1])
+	zb = clampf(zb, p[0], p[1])
+	if zb - za < 0.005:
+		return
+	var ka: float = (za - float(p[0])) / (float(p[1]) - float(p[0]))
+	var kb: float = (zb - float(p[0])) / (float(p[1]) - float(p[0]))
+	var xa: float = side * (lerpf(p[3], p[7], ka) + 0.003)
+	var xb: float = side * (lerpf(p[3], p[7], kb) + 0.003)
+	_side_panel(st, side, za, zb, xa, xb, lerpf(p[4], p[8], ka), lerpf(p[5], p[9], ka), lerpf(p[4], p[8], kb), lerpf(p[5], p[9], kb), ya0, ya1, yb0, yb1)
+
+
+static func _side_panel(st: SurfaceTool, side: float, za: float, zb: float, xa: float, xb: float, a_lo: float, a_hi: float, b_lo: float, b_hi: float, ya0: float, ya1: float, yb0: float, yb1: float) -> void:
+	var out: float = side * 0.006
+	_hexa(st, [
+		Vector3(xa, lerpf(a_lo, a_hi, ya0), za), Vector3(xa + out, lerpf(a_lo, a_hi, ya0), za), Vector3(xa + out, lerpf(a_lo, a_hi, ya1), za), Vector3(xa, lerpf(a_lo, a_hi, ya1), za),
+		Vector3(xb, lerpf(b_lo, b_hi, yb0), zb), Vector3(xb + out, lerpf(b_lo, b_hi, yb0), zb), Vector3(xb + out, lerpf(b_lo, b_hi, yb1), zb), Vector3(xb, lerpf(b_lo, b_hi, yb1), zb)])
+
+
+## Sidepod (P) üst yüzünde şerit; x oranı 0 = iç kenar, 1 = dış kenar.
+static func _pod_top_strip(st: SurfaceTool, p: Array, side: float, za: float, zb: float, xa0: float, xa1: float, xb0: float, xb1: float) -> void:
+	za = clampf(za, p[0], p[1])
+	zb = clampf(zb, p[0], p[1])
+	if zb - za < 0.005:
+		return
+	var ka: float = (za - float(p[0])) / (float(p[1]) - float(p[0]))
+	var kb: float = (zb - float(p[0])) / (float(p[1]) - float(p[0]))
+	var ia: float = lerpf(p[2], p[6], ka)
+	var oa: float = lerpf(p[3], p[7], ka)
+	var ib: float = lerpf(p[2], p[6], kb)
+	var ob: float = lerpf(p[3], p[7], kb)
+	var ya: float = lerpf(p[5], p[9], ka) + 0.003
+	var yb: float = lerpf(p[5], p[9], kb) + 0.003
+	_hexa(st, [
+		Vector3(side * lerpf(ia, oa, xa0), ya, za), Vector3(side * lerpf(ia, oa, xa1), ya, za), Vector3(side * lerpf(ia, oa, xa1), ya + 0.006, za), Vector3(side * lerpf(ia, oa, xa0), ya + 0.006, za),
+		Vector3(side * lerpf(ib, ob, xb0), yb, zb), Vector3(side * lerpf(ib, ob, xb1), yb, zb), Vector3(side * lerpf(ib, ob, xb1), yb + 0.006, zb), Vector3(side * lerpf(ib, ob, xb0), yb + 0.006, zb)])
+
+
+## Desen (vurgu rengi) katmanı: seçilen burun / sidepod / motor kapağı şekline oturur.
+static func _pattern(st: SurfaceTool, p: int, n: int, s: int, e: int) -> void:
+	var nose: Array = _nose_t(n)
+	var cover: Array = _cover_t(e)
+	var mono: Array = MONO_T
+	var bodies: Array = [nose, mono, cover]
+	var pods: Array = POD_P[clampi(s, 0, POD_P.size() - 1)]
+	var main_pod: Array = pods[0]
+	var sides: Array[float] = [-1.0, 1.0]
+	match p:
+		1:  # Orta yarış şeridi
+			for t: Variant in bodies:
+				_top_strip(st, t, t[0], t[1], -0.30, 0.30, -0.30, 0.30)
+		2:  # Çift ince şerit
+			for t: Variant in bodies:
+				for sd: float in sides:
+					_top_strip(st, t, t[0], t[1], sd * 0.14, sd * 0.30, sd * 0.14, sd * 0.30)
+		3:  # Ön / arka iki ton
+			_top_strip(st, nose, nose[0], nose[1], -1.0, 1.0, -1.0, 1.0)
+			_top_strip(st, mono, mono[0], -0.95, -1.0, 1.0, -1.0, 1.0)
+			for sd: float in sides:
+				_side_strip(st, nose, sd, nose[0], nose[1], 0.0, 1.0, 0.0, 1.0)
+				_side_strip(st, mono, sd, mono[0], -0.95, 0.0, 1.0, 0.0, 1.0)
+		4:  # Alt / üst iki ton
+			for sd: float in sides:
+				for t: Variant in bodies:
+					_side_strip(st, t, sd, t[0], t[1], 0.0, 0.45, 0.0, 0.45)
+				for pod: Variant in pods:
+					_pod_side_strip(st, pod, sd, pod[0], pod[1], 0.0, 0.5, 0.0, 0.5)
+		5:  # Çapraz hız çizgisi
+			for sd: float in sides:
+				_pod_side_strip(st, main_pod, sd, main_pod[0], main_pod[1], 0.05, 0.28, 0.66, 0.90)
+				_side_strip(st, cover, sd, 0.3, 1.8, 0.35, 0.55, 0.72, 0.95)
+				_side_strip(st, mono, sd, -1.2, -0.5, 0.05, 0.22, 0.30, 0.50)
+		6:  # Ok (chevron) şeritleri
+			for z: float in [0.35, 0.85, 1.35]:
+				for sd: float in sides:
+					_top_strip(st, cover, z, z + 0.22, sd * 0.02, sd * 0.24, sd * 0.72, sd * 0.98)
+			var nz: float = lerpf(nose[0], nose[1], 0.35)
+			for sd: float in sides:
+				_top_strip(st, nose, nz, nz + 0.22, sd * 0.02, sd * 0.30, sd * 0.70, sd * 1.0)
+		7:  # Renk geçişi (arkaya doğru kalınlaşan bantlar)
+			for i: int in range(6):
+				var z0: float = -0.30 + 0.36 * float(i)
+				var length: float = 0.05 + 0.05 * float(i)
+				for t: Variant in [mono, cover]:
+					_top_strip(st, t, z0, z0 + length, -1.0, 1.0, -1.0, 1.0)
+					for sd: float in sides:
+						_side_strip(st, t, sd, z0, z0 + length, 0.0, 1.0, 0.0, 1.0)
+		8:  # Klasik kokpit bandı + burun ucu
+			_top_strip(st, mono, -1.08, -0.55, -1.0, 1.0, -1.0, 1.0)
+			for sd: float in sides:
+				_side_strip(st, mono, sd, -1.08, -0.55, 0.0, 1.0, 0.0, 1.0)
+			_top_strip(st, nose, nose[0], float(nose[0]) + 0.25, -1.0, 1.0, -1.0, 1.0)
+		9:  # Şimşek çizgisi (zikzak)
+			for sd: float in sides:
+				var segs: int = 6
+				for i: int in range(segs):
+					var za: float = lerpf(main_pod[0], main_pod[1], float(i) / float(segs))
+					var zb: float = lerpf(main_pod[0], main_pod[1], float(i + 1) / float(segs))
+					var y_a: float = 0.62 if i % 2 == 0 else 0.30
+					var y_b: float = 0.30 if i % 2 == 0 else 0.62
+					_pod_side_strip(st, main_pod, sd, za, zb, y_a, y_a + 0.10, y_b, y_b + 0.10)
+		10:  # Dijital kamuflaj (sabit tohumlu piksel bloklar)
+			var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+			rng.seed = 1977 + n * 7 + s * 13 + e * 31
+			for i: int in range(46):
+				var t: Array = bodies[rng.randi_range(0, 2)]
+				var zc: float = rng.randf_range(t[0], float(t[1]) - 0.12)
+				var xc: float = rng.randf_range(-0.85, 0.55)
+				var wfrac: float = rng.randf_range(0.18, 0.40)
+				_top_strip(st, t, zc, zc + rng.randf_range(0.06, 0.14), xc, xc + wfrac, xc, xc + wfrac)
+			for i: int in range(18):
+				var sd: float = sides[i % 2]
+				var zc2: float = rng.randf_range(main_pod[0], float(main_pod[1]) - 0.15)
+				var yc: float = rng.randf_range(0.0, 0.75)
+				_pod_side_strip(st, main_pod, sd, zc2, zc2 + rng.randf_range(0.08, 0.16), yc, yc + 0.22, yc, yc + 0.22)
+		11:  # Yan hız bandı
+			for sd: float in sides:
+				_pod_side_strip(st, main_pod, sd, main_pod[0], main_pod[1], 0.35, 0.75, 0.35, 0.75)
+				_side_strip(st, cover, sd, cover[0], 1.2, 0.35, 0.70, 0.35, 0.70)
+		12:  # Kareli bayrak kuyruk
+			var cols: int = 4
+			for row: int in range(6):
+				var z_a: float = 1.05 + 0.14 * float(row)
+				for col: int in range(cols):
+					if (row + col) % 2 == 0:
+						continue
+					var x0: float = -1.0 + 2.0 * float(col) / float(cols)
+					var x1: float = -1.0 + 2.0 * float(col + 1) / float(cols)
+					_top_strip(st, cover, z_a, z_a + 0.14, x0, x1, x0, x1)
+		13:  # Dikey bantlar
+			for z: float in [-2.10, -1.65, -1.10, 0.30, 0.80, 1.30]:
+				for t: Variant in bodies:
+					if z < float(t[0]) or z > float(t[1]):
+						continue
+					_top_strip(st, t, z, z + 0.08, -1.0, 1.0, -1.0, 1.0)
+					for sd: float in sides:
+						_side_strip(st, t, sd, z, z + 0.08, 0.0, 1.0, 0.0, 1.0)
+		14:  # Kenar vurgusu
+			for t: Variant in bodies:
+				for sd: float in sides:
+					_top_strip(st, t, t[0], t[1], sd * 0.86, sd * 1.0, sd * 0.86, sd * 1.0)
+			for sd: float in sides:
+				_pod_top_strip(st, main_pod, sd, main_pod[0], main_pod[1], 0.86, 1.0, 0.86, 1.0)
+		_:
+			# Düz renk: görünmez minik parça (boş mesh oluşmasın).
+			_box(st, Vector3(0.001, 0.001, 0.001), Vector3(0.0, 0.4, 0.0))

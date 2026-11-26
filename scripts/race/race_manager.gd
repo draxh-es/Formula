@@ -333,6 +333,11 @@ func _create_grid() -> void:
 		var is_player_entry: bool = bool(entry.get("is_player", false))
 		car.configure_identity(String(entry["id"]), String(entry["name"]), String(entry["short_name"]), String(entry["team_name"]),
 			entry["primary_color"], entry["secondary_color"], entry["helmet_color"])
+		# Görsel paket 3: oyuncu Tasarım Stüdyosu tasarımıyla, AI takımları takım adına göre sabit tasarımla (saf görsel).
+		var design_value: Variant = entry.get("design", null) if is_player_entry else CarDesignDatabase.ai_design_for(String(entry["team_name"]))
+		car.visual.set_design(design_value if design_value is Dictionary else CarDesignDatabase.default_design())
+		var accent: Variant = entry.get("accent_color", entry["secondary_color"])
+		car.visual.mat_accent.albedo_color = accent if accent is Color else entry["secondary_color"]
 		car.grid_position = int(entry["grid_position"])
 		car.setup(spline, track_data, is_player_entry)
 		if not is_player_entry:

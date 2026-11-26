@@ -127,3 +127,74 @@ static func sanitize(value: Variant) -> Dictionary:
 			if raw is int or raw is float:
 				design[key] = clampi(int(raw), 0, option_count(key) - 1)
 	return design
+
+
+# ==============================================================================
+# OYUNCU ARAÇ TASARIMI (kalıcı) — {"design": {...}, "primary"/"secondary"/"accent"/"helmet": "#rrggbb", "preset": int}
+# Renkler kayıtta HTML onaltılık metin olarak tutulur (JSON uyumlu). preset: son seçilen hazır tasarım (-1 = özel).
+# ==============================================================================
+const DEFAULT_COLORS: Dictionary = {
+	"primary": Color(0.88, 0.02, 0.0), "secondary": Color(0.96, 0.96, 0.97), "accent": Color(1.0, 0.82, 0.10), "helmet": Color(1.0, 0.84, 0.0)}
+const COLOR_KEYS: Array[String] = ["primary", "secondary", "accent", "helmet"]
+
+
+static func default_car_design() -> Dictionary:
+	var result: Dictionary = {"design": default_design(), "preset": -1}
+	for key: String in COLOR_KEYS:
+		result[key] = (DEFAULT_COLORS[key] as Color).to_html(false)
+	return result
+
+
+static func sanitize_car_design(value: Variant) -> Dictionary:
+	var result: Dictionary = default_car_design()
+	if not (value is Dictionary):
+		return result
+	var source: Dictionary = value
+	result["design"] = sanitize(source.get("design", {}))
+	for key: String in COLOR_KEYS:
+		var raw: Variant = source.get(key, "")
+		if raw is String and Color.html_is_valid(raw as String):
+			result[key] = Color.html(raw as String).to_html(false)
+	var preset: Variant = source.get("preset", -1)
+	result["preset"] = clampi(int(preset), -1, PRESETS.size() - 1) if (preset is int or preset is float) else -1
+	return result
+
+
+static func get_color(car_design: Dictionary, key: String) -> Color:
+	var raw: String = String(car_design.get(key, ""))
+	return Color.html(raw) if Color.html_is_valid(raw) else (DEFAULT_COLORS.get(key, Color.WHITE) as Color)
+
+
+## Hazır tasarımı oyuncu tasarımı sözlüğüne çevirir.
+static func preset_car_design(index: int) -> Dictionary:
+	var preset: Dictionary = PRESETS[clampi(index, 0, PRESETS.size() - 1)]
+	var result: Dictionary = {"design": sanitize(preset["design"]), "preset": clampi(index, 0, PRESETS.size() - 1)}
+	for key: String in COLOR_KEYS:
+		result[key] = (preset[key] as Color).to_html(false)
+	return result
+
+
+## Rastgele tasarım (Tasarım Stüdyosu "Rastgele" düğmesi). Renkler uyumlu: ana renk + zıt ikincil.
+static func random_car_design(rng: RandomNumberGenerator) -> Dictionary:
+	var design: Dictionary = {}
+	for key: String in PART_KEYS:
+		design[key] = rng.randi_range(0, option_count(key) - 1)
+	var hue: float = rng.randf()
+	var primary: Color = Color.from_hsv(hue, rng.randf_range(0.6, 0.95), rng.randf_range(0.55, 0.95))
+	var secondary: Color = Color.from_hsv(fmod(hue + 0.5, 1.0), rng.randf_range(0.0, 0.5), rng.randf_range(0.85, 1.0))
+	var accent: Color = Color.from_hsv(fmod(hue + rng.randf_range(0.08, 0.2), 1.0), 0.9, 1.0)
+	return {"design": design, "preset": -1, "primary": primary.to_html(false), "secondary": secondary.to_html(false),
+		"accent": accent.to_html(false), "helmet": accent.to_html(false)}
+
+
+## AI takımları için sabit (takım adına göre) tasarım: grid görsel olarak çeşitlenir, her yarış aynı kalır.
+static func ai_design_for(team_name: String) -> Dictionary:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = hash("design_" + team_name)
+	var design: Dictionary = {}
+	for key: String in PART_KEYS:
+		design[key] = rng.randi_range(0, option_count(key) - 1)
+	# AI'da gösterişli desenler seyrek: çoğu takım sade / şerit desenli.
+	var calm_patterns: Array[int] = [0, 0, 1, 2, 4, 5, 8, 11, 14]
+	design["pattern"] = calm_patterns[rng.randi_range(0, calm_patterns.size() - 1)]
+	return design

@@ -21,7 +21,7 @@ const COLOR_TRANSPARENT: Color = Color(0.0, 0.0, 0.0, 0.0)
 
 const MAX_TOASTS: int = 5
 ## Kendi kendini yenileyen ekranlar: state_changed ile yeniden kurulmaz (seçim, filtre, kaydırma korunur).
-const SELF_REFRESHING_SCREENS: Array[String] = ["race_modes", "garage", "drivers", "shop", "missions", "leagues", "vip", "settings"]
+const SELF_REFRESHING_SCREENS: Array[String] = ["race_modes", "garage", "design", "drivers", "shop", "missions", "leagues", "vip", "settings"]
 const TOAST_DURATION_SEC: float = 3.2
 const TRACK_PREVIEW_SCENE: String = "res://scenes/track_preview.tscn"
 const TRACK_PREVIEW_BUTTON_TEXT: String = "25 F1 Pistini 3D İncele (Aşama 2 Test)"
@@ -35,6 +35,7 @@ const NAV_ITEMS: Array[Dictionary] = [
 	{"id": "home", "label": "Ana Menü"},
 	{"id": "race_modes", "label": "Yarış Modları"},
 	{"id": "garage", "label": "Garaj"},
+	{"id": "design", "label": "Tasarım Stüdyosu"},
 	{"id": "drivers", "label": "Pilotlar"},
 	{"id": "shop", "label": "Mağaza & Sandık"},
 	{"id": "missions", "label": "Görevler"},
@@ -122,6 +123,13 @@ const SCREEN_INFO: Dictionary = {
 		"subtitle": "3 kademeli kalıcı güçlendirme: Bronz, Gümüş ve Altın Paddock  •  Oyun içi Elmasla açılır",
 		"stage_label": "AKTİF (AŞAMA 9)",
 		"description": "VIP kademeleri yarış parasını, nispi kutu şansını, kart yenileme hakkını, araç statlarını ve pit hızını artırır.",
+		"features": [],
+	},
+	"design": {
+		"title": "TASARIM STÜDYOSU",
+		"subtitle": "Ön kanat, burun, sidepod, arka kanat, motor kapağı, jant, Halo ve 15 desen  •  12 hazır tasarım  •  Saf görsel",
+		"stage_label": "GÖRSEL PAKET 3",
+		"description": "Aracının şeklini, desenini ve renklerini tasarla. Tasarım yarışta aracına uygulanır; performansa etkisi yoktur.",
 		"features": [],
 	},
 	"settings": {
@@ -431,6 +439,8 @@ func _render_current_screen() -> void:
 		_build_panel_screen("missions", MissionsPanel.new())
 	elif _current_screen == "vip":
 		_build_panel_screen("vip", VipPanel.new())
+	elif _current_screen == "design":
+		_build_panel_screen("design", CarDesignPanel.new())
 	elif _current_screen == "settings":
 		_build_panel_screen("settings", SettingsPanel.new())
 	elif _current_screen == "shop":
