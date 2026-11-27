@@ -104,6 +104,9 @@
 - Yarış testlerinde test düğümüne `process_mode = PROCESS_MODE_ALWAYS` ver: kart seçimi / kırmızı bayrak ağacı duraklatır,
   aksi halde test takılır. `Engine.time_scale = 1.5` + `--fixed-fps 30` ile 22 araçlı GP ~300 FPS çalışır.
 - HUD öğelerini her karede yeniden stillendirme (StyleBox kurmak çok pahalı) — yalnızca durum değişince güncelle.
+- **Yarış testlerinde `race_scene` örneğine add_child'dan ÖNCE `skip_intro = true` ver** (oyun arayüzünden beri GP dışı
+  yarışlar BAŞLA tanıtım kartında bekler). Arayüz: `GameTheme` (yazı tipi/buton stili), autoload `UiFx` (buton animasyon/ses,
+  `count_up`, `enter`), `CarShowcase` (3D vitrin), `IconGlyph` (çizim ikon), `ProgressGuide` (Sıradaki Hedef).
 
 ## Yanıt biçimi (kullanıcının tercihi)
 - Spec'ler "tam dosyayı ver" der; dosyalar doğrudan projeye tam halleriyle yazılır, sohbete yapıştırılmaz —
@@ -187,7 +190,8 @@ Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol
 - [x] **F — garaj 3D (BİTTİ; GaragePanel `_build_showcase` / `_refresh_showcase`, CarShowcase.zoom 0.62):** GaragePanel üstünde SubViewport'ta dönen araç; parça seçilince ilgili kök vurgulanır
       (Teker→wheels_root, Ön Kanat→front_wing_root, Arka Kanat→rear_wing_root, Motor/Gövde→chassis_root,
       ERS→floor_root; material_overlay emisyon nabzı) ve kamera o bölgeye döner.
-- [ ] Son: tüm ekranların ekran görüntüsü, kısa yarış testi (headless), `developer`'a merge, hafızayı güncelle,
+- [x] Son kontroller YAPILDI: tüm sekmelerin ekran görüntüsü, headless 3 pist yarış (8/8 bitiriyor), gerçek kayıt
+      (salt okunur) yeni alanlar olmadan sorunsuz yükleniyor. Sonra `developer`.a merge,
       kullanıcıya Türkçe özet (spec dışı kararlar dahil).
 
 ## SONRAKİ İŞ — ETKİLEŞİMLİ ÖĞRETİCİ (kullanıcı isteği 2026-11-28, arayüz bittikten SONRA)
