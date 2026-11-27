@@ -62,8 +62,8 @@ static func _make_variation(weight: int, width: int) -> Font:
 	var variation: FontVariation = FontVariation.new()
 	variation.base_font = get_font()
 	variation.variation_opentype = {
-		TextServer.name_to_tag("wght"): weight,
-		TextServer.name_to_tag("wdth"): width,
+		TextServerManager.get_primary_interface().name_to_tag("wght"): weight,
+		TextServerManager.get_primary_interface().name_to_tag("wdth"): width,
 	}
 	# Değişken eksen yoksa (Bahnschrift bulunamadı) yapay kalınlık.
 	variation.variation_embolden = 0.0

@@ -41,8 +41,8 @@ static func make_label(text: String, font_size: int, color: Color, bold: bool = 
 	label.add_theme_color_override("font_color", color)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if bold:
-		label.add_theme_constant_override("outline_size", 1)
-		label.add_theme_color_override("font_outline_color", color)
+		# Oyun arayüzü: gerçek kalın yazı tipi (Bahnschrift yarı kalın); büyük yazılarda dar başlık yazı tipi.
+		label.add_theme_font_override("font", GameTheme.get_title_font() if font_size >= 22 else GameTheme.get_bold_font())
 	return label
 
 
@@ -53,24 +53,23 @@ static func make_panel(bg_color: Color = COLOR_PANEL, radius: int = 10, pad_h: i
 	return panel
 
 
+## accent = true → ana eylem (kırmızı, eğik, parlayan); false → ikincil. Animasyon + ses UiFx'ten otomatik.
 static func make_button(text: String, callback: Callable, accent: bool = false, font_size: int = 13, min_height: float = 34.0) -> Button:
 	var button: Button = Button.new()
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.custom_minimum_size = Vector2(0.0, min_height)
-	var base: Color = COLOR_ACCENT if accent else COLOR_PANEL_LIGHT
-	button.add_theme_stylebox_override("normal", make_style(base, 6, COLOR_BORDER, 0 if accent else 1, 12, 4))
-	button.add_theme_stylebox_override("hover", make_style(base.lightened(0.15), 6, COLOR_ACCENT if not accent else Color.WHITE, 1, 12, 4))
-	button.add_theme_stylebox_override("pressed", make_style(base.darkened(0.2), 6, COLOR_ACCENT, 1, 12, 4))
-	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	GameTheme.apply_button_style(button, GameTheme.Kind.PRIMARY if accent else GameTheme.Kind.SECONDARY)
 	button.add_theme_font_size_override("font_size", font_size)
-	button.add_theme_color_override("font_color", COLOR_TEXT if not accent else Color.WHITE)
-	button.add_theme_color_override("font_hover_color", Color.WHITE)
-	button.add_theme_color_override("font_pressed_color", Color.WHITE)
-	# Aşama 14: tüm menü düğmelerinde prosedürel tıklama sesi.
-	button.pressed.connect(AudioManager.play_ui_click)
 	button.pressed.connect(callback)
+	return button
+
+
+## Altın vurgulu ödül / satın alma butonu.
+static func make_gold_button(text: String, callback: Callable, font_size: int = 14, min_height: float = 40.0) -> Button:
+	var button: Button = make_button(text, callback, false, font_size, min_height)
+	GameTheme.apply_button_style(button, GameTheme.Kind.GOLD)
 	return button
 
 

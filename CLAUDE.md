@@ -150,9 +150,18 @@ Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol
         HER butona hover büyüme + ses, basma/yaylanma, PRIMARY/GOLD'da onay sesi; yardımcılar `enter`,
         `enter_staggered`, `count_up(label, from, to, …)`, `pulse`.
   - [x] AudioManager: `play_ui_hover/confirm/swipe/tick/reward` (+ ayrı `_ui_hover_player`).
-  - [ ] SIRADAKİ: `UiKit.make_label` bold → `GameTheme.get_bold_font()` (kontur hilesi yerine);
-        `UiKit.make_button` → `GameTheme.apply_button_style` (accent=PRIMARY) ve `play_ui_click` bağlantısını kaldır
-        (UiFx çalıyor). Derle + ekran görüntüsü, commit "Arayüz B: …".
+  - [x] UiKit: `make_label` bold → GameTheme kalın/başlık yazı tipi (22pt+ başlık), `make_button` → `apply_button_style`
+        (accent=PRIMARY; tıklama sesi artık UiFx'te), yeni `UiKit.make_gold_button`. Derleme temiz (commit edildi).
+        NOT: `name_to_tag` statik değil → `TextServerManager.get_primary_interface().name_to_tag(...)`.
+  - [ ] Henüz EKRAN GÖRÜNTÜSÜYLE KONTROL EDİLMEDİ (yazı tipi / eğik butonlar / hover). Sıradaki iş: pencereli
+        çalıştırıp ana menü + garaj + mağaza görüntüsü al, sorun varsa düzelt; sonra C (main_menu yeniden yazımı).
+  - [ ] C için hazırlık: tekrar kullanılabilir `CarShowcase` (scripts/ui/car_showcase.gd) — CarDesignPanel
+        `_build_preview_column` (SubViewport, own_world_3d, ışıklar, disk + kırmızı halka, F1CarVisual, kamera
+        (4.3, 2.1, 5.0) fov 34) örnek alınacak; tasarım: `set_design(GameState.car_design.design)` +
+        `set_design_colors(CarDesignDatabase.get_color(d, primary/secondary/accent/helmet))` +
+        `apply_part_visual_tiers(GameState.equipped_parts)`. Kariyer bilgisi: `CareerDatabase.get_stage(n)` →
+        title, chapter_name, is_boss, recommended_pr, pass_position, first_clear_rewards{coins,diamonds,crates}.
+  - DURUM: kullanıcı "wait" dedi (2026-11-28) → B'nin UiKit adımı bitirilip durduruldu; devam için kullanıcı onayı bekle.
 - [ ] **A — temizlik** (main_menu yeniden yazılırken): "Aşama N Test", "Grid Testi", "PİST VERİTABANI … HAZIR",
       "AKTİF (AŞAMA N)", "F12: Geliştirici Paneli", Kontroller listesindeki F12 satırı kaldırılacak; Sürüş Testi →
       **"Serbest Antrenman"**, Pist önizleme → **"Pist Rehberi"** (Yarış Modları'nda ikincil buton olarak kalsın).
