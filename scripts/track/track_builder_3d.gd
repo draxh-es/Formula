@@ -40,17 +40,16 @@ const Y_CHECKER: float = 0.022
 
 const EDGE_LINE_WIDTH: float = 0.4
 const EDGE_LINE_INSET: float = 0.25
-const KERB_WIDTH: float = 1.6
+var _kerb_width: float = 1.6   # turn-physics: pist verisinden (TrackSpline.get_kerb_width_meters)
 const KERB_STRIPE_LENGTH: float = 3.5
-const KERB_CURVATURE_THRESHOLD: float = 0.12
 ## F1 start gridi: 2x2 kademeli cepler. Ardışık sıralar arası 8 m, sol cep -0.42 / sağ cep +0.42.
 const GRID_SLOT_COUNT: int = 22
 const GRID_SLOT_SPACING: float = 8.0
 const GRID_FIRST_SLOT_DISTANCE: float = -10.0
 const GRID_LATERAL_NORM: float = 0.42
-const STREET_RUNOFF: float = 3.0
-const CIRCUIT_RUNOFF: float = 9.0
-const STREET_WIDTH_LIMIT: float = 15.5
+const STREET_RUNOFF: float = TrackSpline.STREET_RUNOFF
+const CIRCUIT_RUNOFF: float = TrackSpline.CIRCUIT_RUNOFF
+const STREET_WIDTH_LIMIT: float = TrackSpline.STREET_WIDTH_LIMIT
 
 # ==============================================================================
 # DURUM
@@ -78,6 +77,7 @@ func build_track(track_data: Dictionary) -> TrackSpline:
 		return null
 
 	_spline = spline
+	_kerb_width = spline.get_kerb_width_meters()
 	_track_data = track_data.duplicate(true)
 	_rng.seed = hash(String(track_data.get("id", "track")))
 
@@ -343,32 +343,28 @@ func _add_flat_quad(st: SurfaceTool, l0: Vector3, r0: Vector3, l1: Vector3, r1: 
 func _add_kerbs(st: SurfaceTool, half: float) -> void:
 	var count: int = _spline.get_sample_count()
 	var spacing: float = _spline.get_sample_spacing()
-	var dilate: int = 3
 
-	# Viraj örneklerini işaretle ve biraz genişlet (viraj giriş/çıkışı da bordürlü olsun).
-	var corner_flags: PackedByteArray = PackedByteArray()
-	corner_flags.resize(count)
-	for i: int in range(count):
-		var sample: Dictionary = _spline.get_sample(i)
-		if float(sample["curvature"]) >= KERB_CURVATURE_THRESHOLD:
-			for k: int in range(-dilate, dilate + 1):
-				corner_flags[posmod(i + k, count)] = 1
-
+	# turn-physics: kerb haritası TrackSpline'dan gelir (fizik ile aynı yerler ve aynı genişlik).
+	# Viraj örnekleri ± 3 örnek; pist verisinde "kerbs_on_straights" varsa her yerde.
 	var stripes_per_sample: int = maxi(1, roundi(spacing / KERB_STRIPE_LENGTH))
 	var stripe_length: float = spacing / float(stripes_per_sample)
 	var stripe_counter: int = 0
 	for i: int in range(count):
-		if corner_flags[i] == 0:
+		var sample_start: float = float(i) * spacing
+		var left_kerb: bool = _spline.has_kerb_at(sample_start, -1.0)
+		var right_kerb: bool = _spline.has_kerb_at(sample_start, 1.0)
+		if not left_kerb and not right_kerb:
 			continue
 		for s: int in range(stripes_per_sample):
-			var d0: float = float(i) * spacing + float(s) * stripe_length
+			var d0: float = sample_start + float(s) * stripe_length
 			var d1: float = d0 + stripe_length
 			var color: Color = COLOR_KERB_RED if stripe_counter % 2 == 0 else COLOR_KERB_WHITE
 			stripe_counter += 1
-			_add_strip(st, d0, d1, -half - KERB_WIDTH, -half, Y_KERB, color)
-			# Pit giriş/çıkışında sağ bordürü pit yolu ile çakıştırma.
-			if _spline.get_pit_lane_blend(d0) <= 0.0:
-				_add_strip(st, d0, d1, half, half + KERB_WIDTH, Y_KERB, color)
+			if left_kerb:
+				_add_strip(st, d0, d1, -half - _kerb_width, -half, Y_KERB, color)
+			# Pit penceresinde sağ kerb yok (pit yolu ile çakışmasın).
+			if right_kerb:
+				_add_strip(st, d0, d1, half, half + _kerb_width, Y_KERB, color)
 
 
 func _add_pit_lane_surface(st: SurfaceTool) -> void:
@@ -439,7 +435,7 @@ func _build_barriers(theme: String) -> void:
 	var half: float = _spline.get_half_width()
 	var is_street: bool = _spline.track_width <= STREET_WIDTH_LIMIT
 	var runoff: float = STREET_RUNOFF if is_street else CIRCUIT_RUNOFF
-	var offset: float = half + KERB_WIDTH + runoff
+	var offset: float = half + _kerb_width + runoff
 	var count: int = _spline.get_sample_count()
 	var spacing: float = _spline.get_sample_spacing()
 
@@ -454,7 +450,7 @@ func _build_barriers(theme: String) -> void:
 			if side > 0.0 and _spline.get_pit_lane_blend(d) > 0.0:
 				continue  # Pit bölgesinde sağ bariyer yerine pit duvarı var.
 			var point: Vector3 = track_point + right * (offset * side)
-			if not _spline.is_point_clear(point, half + KERB_WIDTH + 0.5):
+			if not _spline.is_point_clear(point, half + _kerb_width + 0.5):
 				continue
 			point.y = 0.5
 			transforms.append(Transform3D(orient, point))
@@ -569,7 +565,7 @@ func _build_pit_structures() -> void:
 func _build_grandstands() -> void:
 	var half: float = _spline.get_half_width()
 	var is_street: bool = _spline.track_width <= STREET_WIDTH_LIMIT
-	var base_offset: float = half + KERB_WIDTH + (STREET_RUNOFF if is_street else CIRCUIT_RUNOFF) + 5.0
+	var base_offset: float = half + _kerb_width + (STREET_RUNOFF if is_street else CIRCUIT_RUNOFF) + 5.0
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
 	var seat_colors: Array[Color] = [Color(0.85, 0.1, 0.1), Color(0.95, 0.95, 0.95), Color(0.15, 0.3, 0.75)]
@@ -635,7 +631,7 @@ func _scatter_points(spacing: float, min_offset: float, max_offset: float, clear
 
 func _build_trees() -> void:
 	var half: float = _spline.get_half_width()
-	var base_offset: float = half + KERB_WIDTH + CIRCUIT_RUNOFF
+	var base_offset: float = half + _kerb_width + CIRCUIT_RUNOFF
 	var points: Array[Transform3D] = _scatter_points(38.0, base_offset + 10.0, base_offset + 70.0, base_offset + 6.0)
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
@@ -656,7 +652,7 @@ func _build_trees() -> void:
 
 func _build_dunes() -> void:
 	var half: float = _spline.get_half_width()
-	var base_offset: float = half + KERB_WIDTH + CIRCUIT_RUNOFF
+	var base_offset: float = half + _kerb_width + CIRCUIT_RUNOFF
 	var points: Array[Transform3D] = _scatter_points(55.0, base_offset + 18.0, base_offset + 120.0, base_offset + 14.0)
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
@@ -680,7 +676,7 @@ func _build_dunes() -> void:
 
 func _build_trees_sparse() -> void:
 	var half: float = _spline.get_half_width()
-	var base_offset: float = half + KERB_WIDTH + CIRCUIT_RUNOFF
+	var base_offset: float = half + _kerb_width + CIRCUIT_RUNOFF
 	var points: Array[Transform3D] = _scatter_points(110.0, base_offset + 8.0, base_offset + 40.0, base_offset + 5.0)
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
@@ -700,7 +696,7 @@ func _build_trees_sparse() -> void:
 
 func _build_buildings(theme: String) -> void:
 	var half: float = _spline.get_half_width()
-	var base_offset: float = half + KERB_WIDTH + STREET_RUNOFF
+	var base_offset: float = half + _kerb_width + STREET_RUNOFF
 	var points: Array[Transform3D] = _scatter_points(34.0, base_offset + 12.0, base_offset + 55.0, base_offset + 10.0)
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []

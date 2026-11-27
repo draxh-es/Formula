@@ -1,0 +1,24 @@
+class_name CarControls
+extends RefCounted
+## F1 AutoRace PC — Tek kontrol girdisi katmanı (turn-physics).
+##
+## Fizik (CarPhysics) aracı YALNIZCA bu nesne üzerinden sürer:
+##   throttle 0..1 (gaz), brake 0..1 (fren), steer -1..+1 (sol/sağ).
+## Kim doldurursa doldursun fizik kodu değişmez:
+##   • Otomatik pilot (CarPhysics.fill_auto_controls): her tick gaz/freni hedef hıza göre doldurur.
+##   • Oyuncu: steer (A/D, ←/→) + manual_slow ("Yavaşla", S / ↓ — yalnızca düzlükte etkili).
+##   • AI: steer (F1AIDriver) — gaz/fren oyuncuyla aynı otomatik pilottan gelir.
+##   • İleride online: ağdan gelen girdiler aynı alanlara yazılır.
+
+var throttle: float = 0.0
+var brake: float = 0.0
+var steer: float = 0.0
+## Oyuncu "Yavaşla" tuşunu basılı tutuyor (düzlükte birinin arkasına geçmek için).
+var manual_slow: bool = false
+
+
+func reset() -> void:
+	throttle = 0.0
+	brake = 0.0
+	steer = 0.0
+	manual_slow = false

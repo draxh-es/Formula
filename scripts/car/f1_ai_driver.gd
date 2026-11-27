@@ -8,6 +8,30 @@ extends RefCounted
 ##
 ## Öncelik sırası: yan yana güvenlik > savunma > sollama > hava koridoru > ideal çizgi.
 ## Yarışın ilk 3 saniyesinde yatay hareket kısıtlanır (start kargaşası önleme).
+##
+## TURN-PHYSICS: İdeal çizgi pist başına hesaplanan en az eğrilikli yarış çizgisidir (RacingLine).
+## Direksiyon "hedef yatay hız" komutudur: çizginin eğiminden ileri besleme + konum hatası düzeltmesi;
+## tam kırma (bang-bang) yok, böylece lastik limitinde gereksiz understeer üretmez.
+## SÜRÜŞ BECERİSİ (driving_skill 0..1, 5 seviye: Çaylak → Elit) yalnızca sürücüyü etkiler, fizik aynıdır:
+##   • corner_margin: otomatik pilotun viraj limitine yaklaşma oranı (Çaylak 0.90 → Elit 0.97 = oyuncu)
+##   • çizgi kullanımı: yarış çizgisinin genişliğinin ne kadarını kullandığı (Çaylak %55 → Elit %100)
+## Kariyer aşaması / lig AI becerisini belirler (skill_for_career_stage / skill_for_league).
+
+## Sürüş becerisi seviyeleri (alt sınır → ad).
+const SKILL_LEVELS: Array[Dictionary] = [
+	{"min": 0.0, "name": "Çaylak"},
+	{"min": 0.2, "name": "Amatör"},
+	{"min": 0.4, "name": "Kulüp"},
+	{"min": 0.6, "name": "Profesyonel"},
+	{"min": 0.8, "name": "Elit"},
+]
+const DEFAULT_SKILL: float = 0.75
+const CORNER_MARGIN_ROOKIE: float = 0.90
+const CORNER_MARGIN_ELITE: float = 0.97
+const LINE_USAGE_ROOKIE: float = 0.55
+## Direksiyon kontrolü: hedefe ileri bakış süresi (sn) ve konum hatası kazancı (1/sn).
+const PREVIEW_TIME: float = 0.35
+const LATERAL_GAIN: float = 1.6
 
 const OVERTAKE_SCAN_MIN: float = 5.0
 const OVERTAKE_SCAN_MAX: float = 42.0
@@ -25,6 +49,14 @@ var cornering_skill: float = 1.0
 var aggression: float = 0.5
 var defend_tendency: float = 0.5
 var preferred_line: float = 0.0
+## Sürüş becerisi 0 (Çaylak) .. 1 (Elit).
+var driving_skill: float = DEFAULT_SKILL
+## Otomatik pilotun viraj limit payı (F1Car.get_target_margin okur).
+var corner_margin: float = CORNER_MARGIN_ELITE
+## Yarış çizgisi genişliğinin kullanılan oranı.
+var line_usage: float = 1.0
+var _plan_line: RacingLine = null
+var _plan_offset: float = 0.0
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _committed_side: float = 0.0
@@ -35,13 +67,14 @@ var _defend_timer: float = 0.0
 var _defend_memory: Dictionary = {}
 
 
-func _init(pace: float = 1.0, corner: float = 1.0, aggr: float = 0.5, defend: float = 0.5, line: float = 0.0, seed_value: int = 0) -> void:
+func _init(pace: float = 1.0, corner: float = 1.0, aggr: float = 0.5, defend: float = 0.5, line: float = 0.0, seed_value: int = 0, skill: float = DEFAULT_SKILL) -> void:
 	# Aşama 11: lig/kariyer tempo aralıkları (0.955–1.047) için genişletilmiş gerçekçi sınır.
 	skill_pace = clampf(pace, 0.94, 1.05)
 	cornering_skill = clampf(corner, 0.97, 1.03)
 	aggression = clampf(aggr, 0.25, 0.90)
 	defend_tendency = clampf(defend, 0.20, 0.85)
 	preferred_line = clampf(line, -0.25, 0.25)
+	set_driving_skill(skill)
 	if seed_value != 0:
 		_rng.seed = seed_value
 	else:
@@ -55,8 +88,46 @@ static func from_grid_entry(entry: Dictionary) -> F1AIDriver:
 		float(entry.get("aggression", 0.5)),
 		float(entry.get("defend_tendency", 0.5)),
 		float(entry.get("preferred_line", 0.0)),
-		hash(String(entry.get("id", "")))
+		hash(String(entry.get("id", ""))),
+		float(entry.get("ai_skill", DEFAULT_SKILL))
 	)
+
+
+func set_driving_skill(skill: float) -> void:
+	driving_skill = clampf(skill, 0.0, 1.0)
+	corner_margin = lerpf(CORNER_MARGIN_ROOKIE, CORNER_MARGIN_ELITE, driving_skill)
+	line_usage = lerpf(LINE_USAGE_ROOKIE, 1.0, driving_skill)
+
+
+## Beceri seviyesinin Türkçe adı (Çaylak / Amatör / Kulüp / Profesyonel / Elit).
+static func get_skill_level_name(skill: float) -> String:
+	var result: String = String(SKILL_LEVELS[0]["name"])
+	for level: Dictionary in SKILL_LEVELS:
+		if skill >= float(level["min"]) - 0.0001:
+			result = String(level["name"])
+	return result
+
+
+## Kariyer: aşama 1 → 0.0 (Çaylak), aşama 30 → 1.0 (Elit), doğrusal.
+static func skill_for_career_stage(stage: int) -> float:
+	return clampf(float(clampi(stage, 1, CareerDatabase.TOTAL_STAGES) - 1) / float(CareerDatabase.TOTAL_STAGES - 1), 0.0, 1.0)
+
+
+## Lig: Bronz → 0.0 (Çaylak), Şampiyon → 1.0 (Elit), doğrusal.
+static func skill_for_league(league_index: int) -> float:
+	var last: int = maxi(LeagueManager.get_league_count() - 1, 1)
+	return clampf(float(clampi(league_index, 0, last)) / float(last), 0.0, 1.0)
+
+
+## turn-physics: AI'ın planladığı yol var mı (otomatik pilot tahmini oyuncu gibi direksiyonu
+## değil, bu planı kullanır — AI nereye gideceğini bilir).
+func has_plan() -> bool:
+	return _plan_line != null
+
+
+## Mesafedeki planlanan normalize yatay konum (yarış çizgisi · beceri + sollama/savunma kayması).
+func get_planned_lat(dist: float) -> float:
+	return clampf(_plan_line.get_lat_at(dist) * line_usage + _plan_offset, -0.92, 0.92)
 
 
 ## -1.0 (tam sol) .. +1.0 (tam sağ) direksiyon komutu.
@@ -68,8 +139,12 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 	var my_distance: float = car.distance_on_track
 	_tick_timers(delta)
 
-	# 1) İdeal yarış çizgisi.
-	var target: float = _racing_line_target(car, spline)
+	# 1) İdeal yarış çizgisi (RacingLine, beceriye göre genişlik) — biraz ileriye bakarak.
+	var line: RacingLine = RacingLine.get_for(spline)
+	var preview: float = clampf(car.current_speed * PREVIEW_TIME, 4.0, 32.0)
+	var line_target: float = _racing_line_target(car, spline, line, preview)
+	var target: float = line_target
+	_plan_line = line
 
 	if not car.has_finished:
 		# Yakındaki araçları tek geçişte tara.
@@ -142,13 +217,33 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 				else:
 					target = minf(target, safe_target)
 
-	target = clampf(target, -0.97, 0.97)
+	# turn-physics: asfalt sınırı ±1.0 (kerb olmayan düzlükte ötesi çim) — PD taşmasına pay bırak.
+	target = clampf(target, -0.92, 0.92)
+	# Otomatik pilotun ileri tahmini için plan: yarış çizgisi + şu anki sollama/savunma kayması.
+	_plan_offset = target - line.get_lat_at(my_distance + preview) * line_usage
 
-	# Basit PD kontrolcüsü: hedefe yumuşakça yaklaş, titreme yok.
-	var error_m: float = (target - car.lateral_pos) * usable
-	if absf(error_m) < 0.15 and absf(car.lateral_velocity) < 0.4:
+	# turn-physics: hedef yatay hız komutu (tam kırma yok).
+	#   istenen v_yatay = çizgi eğimi · hız (ileri besleme) + konum hatası · kazanç
+	# Fizik lateral_velocity'yi steer · azami_yatay_hız değerine sınırlı ivmeyle taşır; bu yüzden
+	# steer = istenen / azami vermek yatay hızı yumuşakça hedefe oturtur.
+	var max_lat: float = car.physics.max_lateral_speed(car.current_speed) * car.get_agility_mult()
+	if max_lat < 0.1:
 		return 0.0
-	var steer: float = clampf(error_m * 0.55 - car.lateral_velocity * 0.16, -1.0, 1.0)
+	var error_m: float = (target - car.lateral_pos) * usable
+	var feed_forward: float = line.get_slope_at(my_distance + preview * 0.5) * line_usage * car.current_speed * usable
+	# Sollama / savunma hedefi çizgiden uzaklaştıkça çizginin eğimine daha az uyulur.
+	feed_forward *= clampf(1.0 - absf(target - line_target) * 2.0, 0.0, 1.0)
+	var desired: float = clampf(feed_forward + error_m * LATERAL_GAIN, -max_lat, max_lat)
+	if absf(error_m) < 0.1 and absf(desired) < 0.3:
+		return 0.0
+	var steer: float = clampf(desired / max_lat, -1.0, 1.0)
+
+	# turn-physics: ön lastikler kayarken (understeer) yayı daha da daraltma — direksiyonu aç.
+	# Sola dönüşte (path_curvature > 0) iç taraf sol (-).
+	if car.understeer_excess > 0.0 and car.path_curvature != 0.0:
+		var inward: float = -1.0 if car.path_curvature > 0.0 else 1.0
+		if signf(steer) == inward:
+			steer *= 0.35
 
 	# 5) Start kargaşası önleme.
 	if car.race_clock < START_CALM_TIME:
@@ -168,20 +263,14 @@ func _tick_timers(delta: float) -> void:
 			_defend_memory[key] = remaining
 
 
-## Viraj öncesi dışa açıl, virajda apekse (içe) yaklaş, düzlükte kişisel çizgi.
-func _racing_line_target(car: F1Car, spline: TrackSpline) -> float:
+## turn-physics: en az eğrilikli yarış çizgisi (dış-iç-dış), beceriye göre daraltılmış.
+## Uzun düzlüklerde kişisel çizgi tercihi eklenir (herkes aynı şeritte tren olmasın).
+func _racing_line_target(car: F1Car, spline: TrackSpline, line: RacingLine, preview: float) -> float:
 	var d: float = car.distance_on_track
-	var near: float = clampf(car.current_speed * 0.45, 12.0, 45.0)
-	var far: float = clampf(car.current_speed * 1.7, 50.0, 150.0)
-	var curvature_near: float = spline.get_curvature_at(d + near)
-	var curvature_far: float = spline.get_curvature_at(d + far)
-	if curvature_near > 0.18:
-		var direction: float = float(spline.get_turn_direction_at(d + near))
-		return direction * lerpf(0.35, 0.78, clampf(curvature_near * 1.4, 0.0, 1.0))
-	if curvature_far > 0.22:
-		var entry_direction: float = float(spline.get_turn_direction_at(d + far))
-		return -entry_direction * 0.55
-	return preferred_line
+	var target: float = line.get_lat_at(d + preview) * line_usage
+	if spline.get_curvature_at(d) < 0.08 and spline.get_curvature_at(d + 120.0) < 0.08:
+		target += preferred_line * 0.35
+	return target
 
 
 ## Sol (-1) / sağ (+1) sollama tarafı. Her iki taraf da trafikle kapalıysa 0.

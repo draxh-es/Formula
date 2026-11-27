@@ -47,6 +47,19 @@ const PIT_RAMP_LENGTH: float = 150.0  # pit giriş/çıkış geçiş rampası uz
 ## Mekânsal arama ızgarası hücre boyutu (metre).
 const GRID_CELL_SIZE: float = 50.0
 
+# --- turn-physics: yüzey (asfalt / kerb / çim) ve pist sınırı ---
+# Yatay konum normalize: 0 = pist ortası, ±1.0 = araç merkezi kullanılabilir yarı genişlikte
+# (yarı genişlik - CAR_TRACK_MARGIN). Bu noktada aracın dış tekerleri beyaz çizginin hemen dışındadır.
+const FINE_SPACING: float = 1.0                  # fizik için pürüzsüz (kübik) örnek aralığı (m)
+const KERB_CURVATURE_THRESHOLD: float = 0.12     # bu normalize eğrilikten keskin örneklerde kerb var
+const KERB_DILATE_SAMPLES: int = 3               # kerb viraj giriş/çıkışına bu kadar örnek uzar
+const DEFAULT_KERB_WIDTH_NORM: float = 0.15      # kerb bandı: |lat| 1.0 .. 1.15
+const CAR_HALF_WIDTH: float = 1.0                # araç yarı genişliği (m) — görsel kerb genişliği hesabı
+const STREET_RUNOFF: float = 3.0                 # sokak pisti: kerb ile bariyer arası (m)
+const CIRCUIT_RUNOFF: float = 9.0                # kalıcı pist: kerb ile bariyer arası çim (m)
+const STREET_WIDTH_LIMIT: float = 15.5           # bu genişlik ve altı sokak pisti sayılır
+const BARRIER_CLEARANCE: float = 0.3             # araç kenarı ile bariyer arasında kalan pay (m)
+
 # ==============================================================================
 # VERİ
 # ==============================================================================
@@ -78,6 +91,19 @@ var _limit_factors: PackedFloat32Array = PackedFloat32Array()
 var _braking: PackedByteArray = PackedByteArray()
 var _turn_dirs: PackedInt32Array = PackedInt32Array()
 
+# turn-physics: kerb haritası (örnek başına 1 = kerb var) ve fizik için 1 m'lik kübik örnekler.
+# Görsel 7 m'lik doğrusal örnekleri kullanır; üç noktadan çember hesabı ise pürüzsüz eğri ister
+# (doğrusal parçalı yolda üç nokta aynı doğruya düşüp yarıçap titrer).
+var kerb_width_norm: float = DEFAULT_KERB_WIDTH_NORM
+var kerbs_on_straights: bool = false
+var _kerb_flags: PackedByteArray = PackedByteArray()
+var _fine_positions: PackedVector3Array = PackedVector3Array()
+var _fine_rights: PackedVector3Array = PackedVector3Array()
+var _fine_count: int = 0
+var _fine_spacing: float = FINE_SPACING
+var _limit_lat_default: float = 2.0
+var _limit_lat_pit: float = 1.3
+
 ## Vector2i hücre -> Array (örnek indeksleri)
 var _spatial_grid: Dictionary = {}
 
@@ -96,6 +122,9 @@ func build(track_data: Dictionary) -> bool:
 	track_width = clampf(float(track_data.get("track_width", DEFAULT_TRACK_WIDTH)), 8.0, 30.0)
 	_pit_entry_ratio = fposmod(float(track_data.get("pit_entry_ratio", 0.92)), 1.0)
 	_pit_exit_ratio = fposmod(float(track_data.get("pit_exit_ratio", 0.06)), 1.0)
+	# turn-physics: pist verisinden isteğe bağlı kerb ayarları (yoksa varsayılan).
+	kerb_width_norm = clampf(float(track_data.get("kerb_width", DEFAULT_KERB_WIDTH_NORM)), 0.05, 0.5)
+	kerbs_on_straights = bool(track_data.get("kerbs_on_straights", false))
 
 	_card_gate_ratios.clear()
 	var gate_values: Array = track_data.get("card_gate_ratios", [])
@@ -142,6 +171,9 @@ func build(track_data: Dictionary) -> bool:
 
 	_compute_samples()
 	_compute_dynamics()
+	_compute_kerb_flags()
+	_compute_fine_samples()
+	_compute_track_limits()
 	_build_sample_dictionaries()
 	_build_spatial_grid()
 	_is_valid = true
@@ -262,6 +294,38 @@ func _compute_dynamics() -> void:
 			limit = minf(limit, allowed)
 		_limit_factors[i] = limit
 		_braking[i] = 1 if limit < own_factor - BRAKING_TRIGGER_DELTA else 0
+
+
+## Kerb haritası: viraj örnekleri (normalize eğrilik >= eşik) ± KERB_DILATE_SAMPLES.
+## Görsel (TrackBuilder3D) ve fizik (CarPhysics) aynı haritayı kullanır.
+func _compute_kerb_flags() -> void:
+	var count: int = _sample_count
+	_kerb_flags.resize(count)
+	_kerb_flags.fill(1 if kerbs_on_straights else 0)
+	if kerbs_on_straights:
+		return
+	for i: int in range(count):
+		if _curvatures[i] >= KERB_CURVATURE_THRESHOLD:
+			for k: int in range(-KERB_DILATE_SAMPLES, KERB_DILATE_SAMPLES + 1):
+				_kerb_flags[posmod(i + k, count)] = 1
+
+
+## Fizik için 1 m aralıklı kübik konum + sağ vektör tablosu (Curve3D.sample_baked, cubic = true).
+func _compute_fine_samples() -> void:
+	_fine_count = maxi(64, int(round(_total_length / FINE_SPACING)))
+	_fine_spacing = _total_length / float(_fine_count)
+	_fine_positions.resize(_fine_count)
+	_fine_rights.resize(_fine_count)
+	for i: int in range(_fine_count):
+		var position: Vector3 = curve.sample_baked(float(i) * _fine_spacing, true)
+		position.y = 0.0
+		_fine_positions[i] = position
+	for i: int in range(_fine_count):
+		var forward: Vector3 = _fine_positions[(i + 1) % _fine_count] - _fine_positions[(i - 1 + _fine_count) % _fine_count]
+		forward.y = 0.0
+		if forward.length_squared() < 0.000001:
+			forward = Vector3.FORWARD
+		_fine_rights[i] = forward.normalized().cross(Vector3.UP).normalized()
 
 
 func _build_sample_dictionaries() -> void:
@@ -449,6 +513,91 @@ func get_lateral_offset_meters(lateral_norm: float, margin: float = DEFAULT_LATE
 ## Pist mesafesi + yatay konum -> dünya konumu.
 func get_world_position(dist: float, lateral_norm: float, margin: float = DEFAULT_LATERAL_MARGIN) -> Vector3:
 	return get_position_at(dist) + get_right_at(dist) * get_lateral_offset_meters(lateral_norm, margin)
+
+
+## Kırpmasız sürüm: kerb / çim (|lat| > 1) için. Araç görseli bunu kullanır.
+func get_world_position_free(dist: float, lateral_norm: float, margin: float = CAR_TRACK_MARGIN) -> Vector3:
+	return get_position_at(dist) + get_right_at(dist) * (lateral_norm * maxf(get_half_width() - margin, 0.0))
+
+
+# ==============================================================================
+# YÜZEY / KERB / PİST SINIRI (turn-physics)
+# ==============================================================================
+## Aracın normalize yatay konumunun (lateral_pos) metre karşılığı için yarı genişlik.
+func get_usable_half_width() -> float:
+	return maxf(get_half_width() - CAR_TRACK_MARGIN, 0.5)
+
+
+## Bu mesafede, verilen tarafta (side: -1 sol, +1 sağ) kerb var mı?
+## Pit penceresinde sağ tarafta kerb yoktur (pit yolu / pit duvarı tarafı).
+func has_kerb_at(dist: float, side: float) -> bool:
+	if not _is_valid:
+		return false
+	if side > 0.0 and is_in_pit_window(dist):
+		return false
+	if kerbs_on_straights:
+		return true
+	return _kerb_flags[int(floor(wrap_distance(dist) / _spacing)) % _sample_count] == 1
+
+
+## Kerb bandının normalize genişliği (kerb yoksa 0). Bant: |lat| ∈ (1.0, 1.0 + genişlik].
+func get_kerb_width_at(dist: float, side: float) -> float:
+	return kerb_width_norm if has_kerb_at(dist, side) else 0.0
+
+
+## Görsel kerb şeridinin metre genişliği: aracın merkezi bandın dış sınırındayken
+## dış tekeri kerb'in dış kenarına denk gelir (görsel ve fizik aynı yerde biter).
+func get_kerb_width_meters() -> float:
+	return maxf((1.0 + kerb_width_norm) * get_usable_half_width() + CAR_HALF_WIDTH - get_half_width(), 0.4)
+
+
+func is_street_circuit() -> bool:
+	return track_width <= STREET_WIDTH_LIMIT
+
+
+## Kerb ile bariyer arasındaki kaçış alanı (m).
+func get_runoff_meters() -> float:
+	return STREET_RUNOFF if is_street_circuit() else CIRCUIT_RUNOFF
+
+
+## Pistin en dış sınırı (normalize lat, pozitif). Bariyerin / pit duvarının bir araç yarı genişliği içi.
+## Araç bu değerin ötesine geçemez.
+func get_track_limit_lateral(dist: float, side: float) -> float:
+	if side > 0.0 and is_in_pit_window(dist):
+		return _limit_lat_pit
+	return _limit_lat_default
+
+
+func _compute_track_limits() -> void:
+	var usable: float = get_usable_half_width()
+	var outer: float = get_half_width() + get_kerb_width_meters() + get_runoff_meters()
+	_limit_lat_default = maxf((outer - CAR_HALF_WIDTH - BARRIER_CLEARANCE) / usable, 1.0)
+	var pit_wall: float = get_half_width() + PIT_LANE_GAP * 0.5
+	_limit_lat_pit = maxf((pit_wall - CAR_HALF_WIDTH - BARRIER_CLEARANCE) / usable, 1.0)
+
+
+## Fizik için pürüzsüz nokta: merkez çizgi + sağ vektör · yatay ofset (metre).
+func get_lateral_point(dist: float, lateral_meters: float) -> Vector3:
+	var f: float = wrap_distance(dist) / _fine_spacing
+	var i0: int = int(floor(f)) % _fine_count
+	var i1: int = (i0 + 1) % _fine_count
+	var t: float = f - floor(f)
+	return _fine_positions[i0].lerp(_fine_positions[i1], t) + _fine_rights[i0].lerp(_fine_rights[i1], t) * lateral_meters
+
+
+## Pürüzsüz merkez noktası ve sağ birim vektörü (tek interpolasyon; tahmin döngüsü için).
+func get_fine_frame(dist: float, out_center: PackedVector3Array, out_right: PackedVector3Array, index: int) -> void:
+	var f: float = wrap_distance(dist) / _fine_spacing
+	var i0: int = int(floor(f)) % _fine_count
+	var i1: int = (i0 + 1) % _fine_count
+	var t: float = f - floor(f)
+	out_center[index] = _fine_positions[i0].lerp(_fine_positions[i1], t)
+	out_right[index] = _fine_rights[i0].lerp(_fine_rights[i1], t)
+
+
+## Kalibrasyonda kullanılan yumuşatılmış eğrilik, işaretli (1/m, sola dönüş = +).
+func get_signed_kappa_at(dist: float) -> float:
+	return -float(get_turn_direction_at(dist)) * _lerp_packed(_kappas, dist)
 
 
 ## Pist mesafesindeki yönelim (araç/kamera için). -Z ileri yönü gösterir.

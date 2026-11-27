@@ -67,12 +67,20 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _spline == null or _player == null:
 		return
+	# turn-physics: fizik _physics_process'te; burada interpolasyonlu görsel.
+	for car: F1Car in _cars:
+		car.update_visual(delta)
+	_camera.update_camera(delta)
+	_update_hud(delta)
+
+
+func _physics_process(delta: float) -> void:
+	if _spline == null or _player == null:
+		return
 	for car: F1Car in _cars:
 		car.process_car_interactions(_cars, delta)
 	for car: F1Car in _cars:
 		car.physics_step(delta, _cars)
-	_camera.update_camera(delta)
-	_update_hud(delta)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -231,7 +239,7 @@ func _build_hud() -> void:
 	_telemetry.anchor_bottom_center(16.0)
 
 	# ---------------- Alt sol kontrol rehberi ----------------
-	var hint: Label = UiKit.make_label("A/D veya ←/→: Serbest Sürüş  |  R: Turu Sıfırla  |  ESC: Ana Menü", 12, UiKit.COLOR_TEXT_DIM)
+	var hint: Label = UiKit.make_label("A/D veya ←/→: Serbest Sürüş  |  S / ↓: Yavaşla (düzlükte)  |  R: Turu Sıfırla  |  ESC: Ana Menü", 12, UiKit.COLOR_TEXT_DIM)
 	hint.set_anchor(SIDE_TOP, 1.0)
 	hint.set_anchor(SIDE_BOTTOM, 1.0)
 	hint.offset_left = 18.0

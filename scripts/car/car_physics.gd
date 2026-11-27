@@ -1,0 +1,502 @@
+class_name CarPhysics
+extends Resource
+## F1 AutoRace PC — Dönüş fiziği, yüzeyler ve otomatik gaz/fren (turn-physics).
+##
+## Tüm araç fiziği burada toplanır; durum (hız, konum...) F1Car'da tutulur, bu sınıf durumsuzdur
+## ve tüm araçlarca paylaşılır (CarPhysics.get_shared()). Katsayılar @export: ayar için
+## res://resources/car_physics_default.tres dosyasını Inspector'da aç.
+##
+## DETERMİNİZM (ileride online): yalnızca _physics_process içinde sabit tick ile çağrılır,
+## rastgelelik yok, sonuç yalnızca araç durumu + kontrol girdisine bağlıdır. Görsel efektler
+## (titreşim, kıvılcım) fiziği okumaz/yazmaz; yalnızca F1Car sinyallerini dinler.
+##
+## KOORDİNAT: lateral_pos normalize (0 = pist ortası, ±1 = asfalt sınırı, sağ = +).
+## Metre karşılığı lateral_pos · usable (TrackSpline.get_usable_half_width()).
+##
+## TEMEL FORMÜLLER
+##   Yay yarıçapı (üç noktadan çember):  R = |AB|·|BC|·|CA| / (4 · Alan)  →  κ = 1/R
+##   Etkin sürtünme:  mu_etkin = yüzey_tutuşu · viraj_çarpanı² · (mu_mekanik + aero · v² / g)
+##       mu_mekanik = pist kalibrasyonunun mekanik tutuşu / g, aero = yere basma katsayısı (1/m).
+##       aero · v² terimi hızla artan yere basma kuvvetidir (F1'de hızlı virajlar bu yüzden hızlıdır).
+##   Viraj limit hızı:  v_limit = sqrt(mu_etkin · g · R)
+##       mu_etkin hıza bağlı olduğu için kapalı çözüm:  v² = k·a_mek / (κ - k·aero),  k = yüzey · çarpan²
+##   Fren zarfı:  v_izinli = sqrt(v_limit² + 2 · a_fren · mesafe)   (o noktaya frenle inilebilecek hız)
+##   Understeer:  fazla = v² / R - mu_etkin · g   (> 0 ise lastikler yayı taşıyamaz → araç dışa kayar)
+
+enum Surface { ASPHALT, KERB, GRASS }
+
+const DEFAULT_RESOURCE_PATH: String = "res://resources/car_physics_default.tres"
+const SURFACE_NAMES: Array[String] = ["Asfalt", "Kerb", "Çim"]
+
+static var _shared: CarPhysics = null
+
+# ==============================================================================
+# AYARLAR (@export)
+# ==============================================================================
+@export_group("Tutuş ve Yüzeyler")
+## Yer çekimi ivmesi (m/sn²). mu (boyutsuz) ↔ ivme (m/sn²) dönüşümü.
+@export var gravity: float = 9.81
+## Asfalt tutuş çarpanı (tam tutuş).
+@export var grip_asphalt: float = 1.0
+## Kerb tutuş çarpanı (~%85).
+@export var grip_kerb: float = 0.85
+## Çim tutuş çarpanı (~%40).
+@export var grip_grass: float = 0.40
+## |lat| bu değere kadar asfalt. Kerb bandı bunun dışında, pist verisindeki kerb genişliği kadar.
+## Görsel kerb ile uyum için 1.0 önerilir.
+@export var asphalt_limit: float = 1.0
+## Kerb üzerinde sabit hız kaybı (m/sn²). Kart / parça / pilot kerb çarpanlarıyla ölçeklenir.
+@export var kerb_drag: float = 1.2
+## Çimde hızın hızla düştüğü hedef değer (m/sn, 25 m/sn = 90 km/s).
+@export var grass_speed: float = 25.0
+## Çim sürüklenmesi: kayıp = (v - grass_speed) · oran  [1/sn]. Büyük = hız daha çabuk düşer.
+@export var grass_drag_rate: float = 1.6
+## Çimde motorun iletebildiği çekiş oranı (tekerler patinaj yapar).
+@export var grass_traction: float = 0.35
+## Çimde yatay kontrol (direksiyon ivmesi ve azami yatay hız) çarpanı.
+@export var grass_lateral_control: float = 0.45
+## Bariyere / pit duvarına sürtünürken hız kaybı (m/sn²).
+@export var barrier_scrape_decel: float = 6.0
+
+@export_group("Yay Yarıçapı")
+## Yarıçap hesabındaki üç nokta arası mesafe ve ileri tahmin adımı (m).
+@export var arc_step: float = 6.0
+## Bu yarıçaptan büyük yaylar düz kabul edilir (m).
+@export var max_radius: float = 3000.0
+## En yavaş firkete hızı (m/sn, pist kalibrasyonuyla aynı: 22 m/sn ≈ 79 km/s). Lastik bu hızın
+## altında her yayı taşır (arcade sınırı); yüzey tutuşunun kareköküyle ölçeklenir.
+@export var min_corner_speed: float = 22.0
+## Anlık yol eğriliği yumuşatma zaman sabiti (sn). Tick'ten tick'e titremeyi alır.
+@export var curvature_smoothing_time: float = 0.06
+
+@export_group("Otomatik Gaz / Fren")
+## Temel fren ivmesi (m/sn², ~4.2 g). Pilot / parça / kart / lastik çarpanları F1Car'da uygulanır.
+@export var brake_decel: float = 41.0
+## İleri tahmin mesafesi (m). Bu mesafedeki en kısıtlayıcı viraj için önceden frenlenir.
+@export var lookahead_distance: float = 180.0
+## Tahminde oyuncunun o anki direksiyon girdisini sürdüreceği varsayılan süre (sn); sonra bırakır.
+## "Hedef ofset" = bu sürenin sonunda aracın duracağı yatay konum.
+@export var steer_hold_time: float = 0.4
+## AI: tahmin bu mesafe içinde (m) direksiyon tahmininden AI'ın planladığı çizgiye geçer.
+@export var plan_blend_distance: float = 20.0
+## Otomatik pilot limit hızın bu oranını hedefler (küçük güvenlik payı).
+@export var target_margin: float = 0.97
+## Fren zarfında kullanılan fren oranı (sürtünme çemberi ayrıca hesaba katılır; < 1 ek güvenlik payı).
+@export var envelope_brake_factor: float = 1.0
+## Otomatik hedef hız bunun altına inmez (m/sn).
+@export var min_target_speed: float = 10.0
+## Azami hızın üstündeyken (hava koridoru / DRS bitince) süzülme yavaşlaması (m/sn²).
+@export var coast_decel: float = 3.5
+## Virajda fren gücü: lastiğin yanal yükü arttıkça fren için kalan tutuş azalır
+## (sürtünme çemberi: fren = a_fren · sqrt(1 - kullanım²)). Tam yükte bile en az bu oran kalır.
+@export var combined_brake_floor: float = 0.3
+## "Yavaşla" tuşunun fren oranı (yalnızca düzlükte).
+@export var manual_slow_brake: float = 0.45
+## Bu normalize eğrilikten düşük yerler "düzlük" sayılır ("Yavaşla" tuşu çalışır).
+@export var straight_curvature_max: float = 0.10
+## Düzlük kontrolü için ayrıca bu kadar ilerisi de düz olmalı (m).
+@export var straight_check_distance: float = 40.0
+
+@export_group("Understeer (Dışa Kayma)")
+## Dışa kayma ivmesi = fazla · kazanç. 1.0 = yalnızca taşınamayan yanal ivme; > 1 kayan ön lastiğin
+## aracı ayrıca dışa ittiğini (kötü çizgi kararı → kerb / çim) temsil eder.
+@export var understeer_gain: float = 1.3
+## Kayma sırasında sürtünme hız kaybı = fazla · katsayı (m/sn²). Fren yerine geçmeyecek kadar küçük.
+@export var understeer_scrub: float = 0.08
+## Kayma bitince toparlanma: kalan boş tutuşun bu oranı kayma hızını sıfırlamaya harcanır.
+@export var slide_recovery_gain: float = 0.4
+## Kayma sırasında (|kayma hızı| > slide_threshold) lastik tutuş çarpanı (kayma sürtünmesi).
+@export var slide_grip_factor: float = 0.8
+## Bu dışa kayma hızından (m/sn) itibaren lastik "kayıyor" sayılır.
+@export var slide_threshold: float = 0.5
+## Kayma toparlanmasının alt sınırı (m/sn²).
+@export var slide_recovery_min: float = 3.5
+## Azami dışa kayma hızı (m/sn).
+@export var max_slide_speed: float = 10.0
+
+@export_group("Yatay Hareket")
+## Düşük hızdaki azami yatay hız (m/sn).
+@export var lateral_speed_low: float = 3.2
+## Tepe azami yatay hız (m/sn) — lateral_peak_speed hızında.
+@export var lateral_speed_peak: float = 8.5
+## Azami yatay hızın tepe yaptığı araç hızı (m/sn).
+@export var lateral_peak_speed: float = 45.0
+## Çok yüksek hızda azami yatay hız (m/sn) — direksiyon daha hassas / kısıtlı.
+@export var lateral_speed_at_top: float = 6.8
+## lateral_speed_at_top değerine ulaşılan araç hızı (m/sn).
+@export var lateral_top_ref_speed: float = 90.0
+## Direksiyon yatay ivmesi (m/sn²) — anında ışınlanma yok.
+@export var lateral_accel: float = 24.0
+## Tuş bırakılınca yatay hızın sönme ivmesi (m/sn²).
+@export var lateral_release_decel: float = 30.0
+## Düzlükte yatay hareket kaybı: kayıp = k · v_yatay²  (m/sn²). Küçük düzeltmeler ~bedava, zigzag pahalı.
+@export var lateral_loss_straight: float = 0.035
+## Virajda yatay hareket kaybı katsayısı (aynı formül, daha büyük).
+@export var lateral_loss_corner: float = 0.06
+## Bu normalize eğrilikte viraj kaybı tamamen devrede (arası doğrusal geçiş).
+@export var corner_curvature_full: float = 0.35
+
+
+## Paylaşılan ayar nesnesi (.tres varsa oradan, yoksa varsayılanlar).
+static func get_shared() -> CarPhysics:
+	if _shared == null:
+		if ResourceLoader.exists(DEFAULT_RESOURCE_PATH):
+			_shared = load(DEFAULT_RESOURCE_PATH) as CarPhysics
+		if _shared == null:
+			_shared = CarPhysics.new()
+	return _shared
+
+
+# ==============================================================================
+# YÜZEY
+# ==============================================================================
+## Yatay konuma göre yüzey. abs_lat = |lateral_pos|, kerb_width = o noktadaki kerb bandı (yoksa 0).
+##   |lat| <= 1.0 asfalt  •  1.0 .. 1.0 + kerb_width kerb  •  ötesi çim
+func detect_surface(abs_lat: float, kerb_width: float) -> int:
+	if abs_lat <= asphalt_limit:
+		return Surface.ASPHALT
+	if kerb_width > 0.0 and abs_lat <= asphalt_limit + kerb_width:
+		return Surface.KERB
+	return Surface.GRASS
+
+
+func get_surface_grip(surface: int) -> float:
+	match surface:
+		Surface.KERB:
+			return grip_kerb
+		Surface.GRASS:
+			return grip_grass
+	return grip_asphalt
+
+
+## Pist üzerindeki bir noktanın yüzeyi (mesafe + metre ofset).
+func surface_at(spline: TrackSpline, dist: float, lateral_norm: float) -> int:
+	var side: float = 1.0 if lateral_norm >= 0.0 else -1.0
+	return detect_surface(absf(lateral_norm), spline.get_kerb_width_at(dist, side))
+
+
+## Titreşim sinyali yoğunluğu (görsel/kamera için; fizik kullanmaz).
+func rumble_intensity(surface: int, speed: float) -> float:
+	if speed < 5.0:
+		return 0.0
+	match surface:
+		Surface.KERB:
+			return clampf(speed / 45.0, 0.35, 1.0)
+		Surface.GRASS:
+			return clampf(speed / 25.0, 0.6, 1.0) * 1.6
+	return 0.0
+
+
+# ==============================================================================
+# YAY YARIÇAPI VE LİMİT HIZ
+# ==============================================================================
+## Üç noktadan geçen çemberin işaretli eğriliği κ = 1/R (yukarıdan bakışta sola dönüş = +).
+## Alan formülü: 2·Alan = |(B-A) × (C-A)|  ⇒  κ = 4·Alan / (|AB|·|BC|·|CA|) = 2·çapraz / (çarpım).
+static func circle_curvature(a: Vector3, b: Vector3, c: Vector3) -> float:
+	var abx: float = b.x - a.x
+	var abz: float = b.z - a.z
+	var acx: float = c.x - a.x
+	var acz: float = c.z - a.z
+	var bcx: float = c.x - b.x
+	var bcz: float = c.z - b.z
+	# (B-A) × (C-A) çarpımının Y bileşeni: > 0 ise yol sola (UP ekseni etrafında pozitif) döner.
+	var cross: float = abz * acx - abx * acz
+	var product: float = sqrt((abx * abx + abz * abz) * (acx * acx + acz * acz) * (bcx * bcx + bcz * bcz))
+	if product < 0.000001:
+		return 0.0
+	return 2.0 * cross / product
+
+
+## mu_etkin = yüzey · çarpan² · (mu_mekanik + aero · v² / g). Boyutsuz (1.0 ≈ 1 g yanal tutuş).
+func get_effective_mu(speed: float, surface_grip: float, corner_scale: float, mech_grip: float, aero: float) -> float:
+	var mu_mech: float = mech_grip / gravity
+	return surface_grip * corner_scale * corner_scale * (mu_mech + aero * speed * speed / gravity)
+
+
+## Lastiklerin taşıyabildiği azami yanal ivme (m/sn²) = mu_etkin · g.
+func max_lateral_accel(speed: float, surface_grip: float, corner_scale: float, mech_grip: float, aero: float) -> float:
+	return get_effective_mu(speed, surface_grip, corner_scale, mech_grip, aero) * gravity
+
+
+## v_limit = sqrt(mu_etkin · g · R). mu_etkin hıza bağlı (aero), bu yüzden v² · κ = a_max(v) çözülür:
+##   v² · κ = k · (a_mek + aero · v²)   ⇒   v² = k · a_mek / (κ - k · aero),   k = yüzey · çarpan²
+## Payda ~0 ise yere basma kuvveti her hızda yeter: viraj tam gaz (INF).
+func limit_speed(curvature: float, surface_grip: float, corner_scale: float, mech_grip: float, aero: float) -> float:
+	var kappa: float = absf(curvature)
+	if kappa < 1.0 / max_radius:
+		return INF
+	var k: float = surface_grip * corner_scale * corner_scale
+	var denominator: float = kappa - k * aero
+	if denominator <= kappa * 0.02:
+		return INF
+	return maxf(sqrt(k * mech_grip / denominator), min_corner_speed * sqrt(surface_grip))
+
+
+# ==============================================================================
+# OTOMATİK GAZ / FREN — HEDEF HIZ
+# ==============================================================================
+## İleriye tahmin + fren zarfı. Döndürür: hedef hız (m/sn, en fazla top).
+## Yan etki: car.path_curvature (anlık yay, yumuşatılmış) ve car.corner_limit_speed güncellenir.
+##
+## 1) Tahmini yol: araç şu anki direksiyon girdisini steer_hold_time boyunca sürdürür, sonra bırakır.
+##    Yatay hareket fizikteki aynı ivme / sönme kurallarıyla, her arc_step metrede bir hesaplanır.
+##    Böylece "hedef ofset" (tuş bırakılınca duracağı yer) ve oraya geçiş eğrisi tahmine girer.
+## 2) Her tahmin noktasında yay eğriliği:
+##       κ_yol = κ_pist(merkez, kalibre) + [ çember(aracın 3 noktası) - çember(merkez çizginin 3 noktası) ]
+##    Köşeli parantez yatay ofsetin ve yatay hareketin yaya etkisidir (üç noktadan çember, R = abc / 4·Alan).
+##    Merkez çizginin kendi eğriliği pist kalibrasyonundaki yumuşatılmış değerden gelir; böylece pist
+##    ortasından giden araç kalibre tur süresini tutturur, spline'ın küçük köşe titreşimleri iki
+##    çemberde aynı olduğundan birbirini götürür. Dış-iç-dış çizgi κ_yol'u küçültür → daha yüksek limit.
+## 3) Noktanın yüzey tutuşu → v_limit; geriye doğru fren zarfı (sürtünme çemberli) → hedef hız.
+## İlk yay (mesafe 0) aracın ŞU AN çizdiği yaydır: oyuncu aniden içe kırarsa limit birden düşer,
+## fren buna yetişemezse araç dışa kayar (understeer).
+func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aero: float, decel: float, top: float, dt: float) -> float:
+	var spline: TrackSpline = car.spline
+	var usable: float = car.get_usable_half_width()
+	var d0: float = car.distance_on_track
+	var speed: float = maxf(car.current_speed, min_target_speed)
+	var n: float = car.lateral_pos * usable
+	var lat_v: float = car.lateral_velocity
+	var steer: float = car.controls.steer
+	var agility: float = car.get_agility_mult()
+	var control: float = grass_lateral_control if car.surface == Surface.GRASS else 1.0
+	var max_lat: float = max_lateral_speed(car.current_speed) * agility * control
+	var accel: float = lateral_accel * agility * control
+	var release: float = lateral_release_decel * agility * control
+	var limit_pos: float = spline.get_track_limit_lateral(d0, 1.0) * usable
+	var limit_neg: float = -spline.get_track_limit_lateral(d0, -1.0) * usable
+	var steering: bool = absf(steer) > 0.02
+	# AI planı (oyuncu ve komut dosyalı test sürücüleri için null).
+	var plan: F1AIDriver = null
+	if not car.is_player and car.ai_driver != null and car.ai_driver.has_plan():
+		plan = car.ai_driver
+
+	var step: float = arc_step
+	var count: int = maxi(2, int(ceil(lookahead_distance / step)))
+	# Zaman adımı: bir arc_step yolu kaç saniyede alınır; yatay hareket alt adımlarla entegre edilir.
+	var step_time: float = step / speed
+	var substeps: int = clampi(int(ceil(step_time / 0.05)), 1, 8)
+	var h: float = step_time / float(substeps)
+	var t: float = 0.0
+	var settled: bool = false
+
+	var centers: PackedVector3Array = PackedVector3Array()
+	var rights: PackedVector3Array = PackedVector3Array()
+	var lats: PackedFloat32Array = PackedFloat32Array()
+	centers.resize(count + 2)
+	rights.resize(count + 2)
+	lats.resize(count + 2)
+	spline.get_fine_frame(d0, centers, rights, 0)
+	lats[0] = n
+
+	# Limit payı: oyuncu target_margin; AI sürücü becerisine göre (Çaylak daha temkinli).
+	var margin: float = car.get_target_margin()
+	var brake_env: float = decel * envelope_brake_factor
+	# Ne kadar ileri bakılmalı: kabaca şimdiki hız + 15 m/sn'den, sürtünme çemberinin bıraktığı
+	# ortalama frenle (~%60) durulabilecek mesafe. Daha ötesi bu tick'in hedefini değiştiremez.
+	var reach_speed: float = minf(top, car.current_speed + 15.0)
+	var reach_distance: float = reach_speed * reach_speed / (2.0 * brake_env * 0.6)
+	var v_limits: PackedFloat32Array = PackedFloat32Array()
+	var kappas: PackedFloat32Array = PackedFloat32Array()
+	var grips: PackedFloat32Array = PackedFloat32Array()
+	v_limits.resize(count + 1)
+	kappas.resize(count + 1)
+	grips.resize(count + 1)
+	var last: int = 0
+	var kappa_now: float = 0.0
+	for k: int in range(1, count + 2):
+		# Tahmini yatay hareket (oturduysa ofset sabit, entegrasyon atlanır).
+		if not settled:
+			for _s: int in range(substeps):
+				if steering and t < steer_hold_time:
+					lat_v = move_toward(lat_v, steer * max_lat, accel * h)
+				else:
+					lat_v = move_toward(lat_v, 0.0, release * h)
+				n += lat_v * h
+				if n > limit_pos:
+					n = limit_pos
+					lat_v = minf(lat_v, 0.0)
+				elif n < limit_neg:
+					n = limit_neg
+					lat_v = maxf(lat_v, 0.0)
+				t += h
+			settled = lat_v == 0.0 and (not steering or t >= steer_hold_time)
+		spline.get_fine_frame(d0 + float(k) * step, centers, rights, k)
+		# AI: tahmin kendi planına (yarış çizgisi) ~plan_blend_distance içinde geçer; oyuncu: direksiyon tahmini.
+		var predicted: float = n
+		if plan != null:
+			var w: float = clampf(float(k) * step / plan_blend_distance, 0.0, 1.0)
+			predicted = clampf(lerpf(n, plan.get_planned_lat(d0 + float(k) * step) * usable, w), limit_neg, limit_pos)
+		lats[k] = predicted
+		if k < 2:
+			continue
+
+		# j: değerlendirilen yayın orta noktası (j-1, j, j+1).
+		var j: int = k - 1
+		var kappa_path: float = circle_curvature(centers[j - 1] + rights[j - 1] * lats[j - 1], centers[j] + rights[j] * lats[j], centers[j + 1] + rights[j + 1] * lats[j + 1])
+		var kappa_center: float = circle_curvature(centers[j - 1], centers[j], centers[j + 1])
+		var dist_j: float = d0 + float(j) * step
+		var kappa: float = spline.get_signed_kappa_at(dist_j) + (kappa_path - kappa_center)
+		var lat_norm: float = lats[j] / usable
+		var grip: float = grip_asphalt
+		if absf(lat_norm) > asphalt_limit:
+			grip = get_surface_grip(surface_at(spline, dist_j, lat_norm))
+		var v_limit: float = minf(limit_speed(kappa, grip, corner_scale, mech_grip, aero) * margin, top)
+		if j == 1:
+			kappa_now = kappa
+			car.corner_limit_speed = v_limit
+		v_limits[j] = v_limit
+		kappas[j] = absf(kappa)
+		grips[j] = grip
+		last = j
+		if float(j - 1) * step >= reach_distance:
+			break
+
+	# Geriye doğru fren zarfı (tur simülasyonu yöntemi), sürtünme çemberiyle:
+	#   v_izin(j) = min( v_limit(j),  sqrt( v_izin(j+1)² + 2 · a_fren(j) · adım ) )
+	#   a_fren(j) = a_fren · yüzey · max( sqrt(1 - kullanım²), taban ),  kullanım = v² · κ / a_max(v)
+	# Böylece otomatik fren, viraj içinde (lastik yanal yükteyken) frenin zayıflayacağını bilerek
+	# daha erken başlar; keskinleşen virajlara (Monaco tipi) yetişir.
+	var allowed: float = v_limits[last]
+	for j: int in range(last - 1, 0, -1):
+		var a_max: float = max_lateral_accel(allowed, grips[j], corner_scale, mech_grip, aero)
+		var usage: float = clampf(allowed * allowed * kappas[j] / maxf(a_max, 0.1), 0.0, 1.0)
+		var a_brake: float = brake_env * grips[j] * maxf(sqrt(1.0 - usage * usage), combined_brake_floor)
+		allowed = minf(v_limits[j], sqrt(allowed * allowed + 2.0 * a_brake * step))
+	var target: float = minf(allowed, top)
+
+	# Anlık yay eğriliği: üstel yumuşatma (sabit tick → deterministik).
+	var alpha: float = 1.0 - exp(-dt / maxf(curvature_smoothing_time, 0.001))
+	car.path_curvature = lerpf(car.path_curvature, kappa_now, alpha)
+	return maxf(target, min_target_speed)
+
+
+## Virajda kullanılabilir fren ivmesi (sürtünme çemberi + yüzey tutuşu).
+##   kullanım = v² · |κ| / a_max     fren = a_fren · yüzey · max(sqrt(1 - kullanım²), taban)
+func available_brake_decel(car: F1Car, decel: float, corner_scale: float, mech_grip: float, aero: float) -> float:
+	var grip: float = get_surface_grip(car.surface)
+	var a_max: float = max_lateral_accel(car.current_speed, grip, corner_scale, mech_grip, aero)
+	var usage: float = clampf(car.current_speed * car.current_speed * absf(car.path_curvature) / maxf(a_max, 0.1), 0.0, 1.0)
+	return decel * grip * maxf(sqrt(1.0 - usage * usage), combined_brake_floor)
+
+
+## Otomatik pilot: hedef hızın altındaysa gaz, üstündeyse fren. Kısmi değerler hedefi aşmamak için.
+##   accel_now: bu tick'te tam gazla elde edilecek ivme (m/sn²), brake_now: kullanılabilir fren (m/sn²).
+func fill_auto_controls(controls: CarControls, speed: float, target: float, top: float, accel_now: float, brake_now: float, dt: float) -> void:
+	controls.throttle = 0.0
+	controls.brake = 0.0
+	if speed > target + 0.05:
+		# Azami hızın biraz üstü (koridor/DRS bitti): fren değil süzülme (step_longitudinal hava direnci).
+		if target < top - 0.5:
+			controls.brake = clampf((speed - target) / maxf(brake_now * dt, 0.0001), 0.0, 1.0)
+	elif speed < target:
+		controls.throttle = clampf((target - speed) / maxf(accel_now * dt, 0.0001), 0.0, 1.0)
+
+
+## "Yavaşla" tuşunun çalıştığı yer: şu an ve straight_check_distance ilerisi düz.
+func is_straight(spline: TrackSpline, dist: float) -> bool:
+	return spline.get_curvature_at(dist) < straight_curvature_max \
+		and spline.get_curvature_at(dist + straight_check_distance) < straight_curvature_max
+
+
+# ==============================================================================
+# ADIM FONKSİYONLARI (her sabit tick)
+# ==============================================================================
+## Hıza göre azami yatay hız: 0'dan tepe değere çıkar, çok yüksek hızda biraz azalır.
+func max_lateral_speed(speed: float) -> float:
+	if speed < 1.0:
+		return 0.0
+	if speed <= lateral_peak_speed:
+		return lerpf(lateral_speed_low, lateral_speed_peak, speed / lateral_peak_speed)
+	var ratio: float = clampf((speed - lateral_peak_speed) / maxf(lateral_top_ref_speed - lateral_peak_speed, 1.0), 0.0, 1.0)
+	return lerpf(lateral_speed_peak, lateral_speed_at_top, ratio)
+
+
+## Yatay adım: direksiyon (ivmeli), understeer kayması, pist sınırı.
+## car.understeer_excess bu tick'te taşınamayan yanal ivmeyi (m/sn²) tutar.
+func step_lateral(car: F1Car, dt: float, corner_scale: float, mech_grip: float, aero: float) -> void:
+	var speed: float = car.current_speed
+	var agility: float = car.get_agility_mult()
+	var control: float = grass_lateral_control if car.surface == Surface.GRASS else 1.0
+	var steer: float = car.controls.steer
+
+	# 1) Direksiyon: hedef yatay hıza sınırlı ivmeyle yaklaş (tuş bırakılınca söner, merkeze çekmez).
+	var max_lat: float = max_lateral_speed(speed) * agility * control
+	if absf(steer) > 0.02:
+		car.lateral_velocity = move_toward(car.lateral_velocity, steer * max_lat, lateral_accel * agility * control * dt)
+	else:
+		car.lateral_velocity = move_toward(car.lateral_velocity, 0.0, lateral_release_decel * agility * control * dt)
+	var cap: float = lateral_speed_peak * 1.2 * agility
+	car.lateral_velocity = clampf(car.lateral_velocity, -cap, cap)
+
+	# 2) Understeer: istenen yay için gereken yanal ivme lastiğin sınırını aşıyorsa
+	#    fazla = v² · |κ| - mu_etkin · g. Aracın gerçek yolu daha geniş bir yaydır; fark,
+	#    yayın dışına doğru (sola dönüşte sağa) bu kadar yanal ivme olarak ortaya çıkar.
+	#    Kayan lastik tutunan lastikten az tutar (kayma sürtünmesi < tutunma sürtünmesi): kayma sürdükçe
+	#    tutuş slide_grip_factor'a iner, araç mevcut yayını da tutamaz ve fren hızı düşürene kadar dışa taşar.
+	var grip: float = get_surface_grip(car.surface)
+	if absf(car.slide_velocity) > slide_threshold:
+		grip *= slide_grip_factor
+	var a_max: float = max_lateral_accel(speed, grip, corner_scale, mech_grip, aero)
+	var excess: float = speed * speed * absf(car.path_curvature) - a_max
+	if excess > 0.0 and speed > min_corner_speed * sqrt(grip):
+		car.understeer_excess = excess
+		var outward: float = 1.0 if car.path_curvature > 0.0 else -1.0
+		car.slide_velocity += outward * excess * understeer_gain * dt
+	else:
+		car.understeer_excess = 0.0
+		# Boş kalan tutuşla kayma toparlanır (fren yapınca boş tutuş artar → kayma durur).
+		var recovery: float = (maxf(-excess, 0.0) * slide_recovery_gain + slide_recovery_min) * grip
+		car.slide_velocity = move_toward(car.slide_velocity, 0.0, recovery * dt)
+	car.slide_velocity = clampf(car.slide_velocity, -max_slide_speed, max_slide_speed)
+
+	# 3) Konum + pist sınırı (bariyer / pit duvarı): dışarı geçilemez.
+	var usable: float = car.get_usable_half_width()
+	car.lateral_pos += (car.lateral_velocity + car.slide_velocity) / usable * dt
+	var side: float = 1.0 if car.lateral_pos >= 0.0 else -1.0
+	var limit: float = car.spline.get_track_limit_lateral(car.distance_on_track, side)
+	car.is_at_track_limit = false
+	if car.lateral_pos > limit:
+		car.lateral_pos = limit
+		car.lateral_velocity = minf(car.lateral_velocity, 0.0)
+		car.slide_velocity = minf(car.slide_velocity, 0.0)
+		car.is_at_track_limit = true
+	elif car.lateral_pos < -limit:
+		car.lateral_pos = -limit
+		car.lateral_velocity = maxf(car.lateral_velocity, 0.0)
+		car.slide_velocity = maxf(car.slide_velocity, 0.0)
+		car.is_at_track_limit = true
+
+
+## Boyuna adım: kontrol girdisi (gaz/fren) + kayıplar.
+##   accel_now: tam gaz ivmesi (çekiş dahil), brake_now: kullanılabilir fren, kerb_loss_mult: kerb kayıp çarpanı.
+func step_longitudinal(car: F1Car, dt: float, top: float, accel_now: float, brake_now: float, kerb_loss_mult: float) -> void:
+	var speed: float = car.current_speed
+	var controls: CarControls = car.controls
+	speed += controls.throttle * accel_now * dt
+	speed -= controls.brake * brake_now * dt
+	# Azami hızın üstünde hava direnci (süzülme).
+	if speed > top:
+		speed = maxf(top, speed - coast_decel * dt)
+
+	# Yatay hareket kaybı: k · v_yatay². k düzlükte küçük, virajda büyük (normalize eğriliğe göre geçiş).
+	var corner_blend: float = clampf(car.spline.get_curvature_at(car.distance_on_track) / maxf(corner_curvature_full, 0.001), 0.0, 1.0)
+	var loss_k: float = lerpf(lateral_loss_straight, lateral_loss_corner, corner_blend)
+	speed -= loss_k * car.lateral_velocity * car.lateral_velocity * dt
+	# Kayma sürtünmesi: understeer fazlasıyla orantılı, küçük.
+	speed -= understeer_scrub * car.understeer_excess * dt
+	match car.surface:
+		Surface.KERB:
+			speed -= kerb_drag * kerb_loss_mult * dt
+		Surface.GRASS:
+			# Çim: hız grass_speed'e üstel olarak düşer (v - hedef) · oran.
+			if speed > grass_speed:
+				speed -= (speed - grass_speed) * grass_drag_rate * dt
+	if car.is_at_track_limit:
+		speed -= barrier_scrape_decel * dt
+	car.current_speed = maxf(speed, 0.0)
+
+
+## Yüzeye göre motor çekişi (çimde patinaj).
+func get_traction(surface: int) -> float:
+	return grass_traction if surface == Surface.GRASS else 1.0

@@ -8,7 +8,7 @@ extends Node3D
 ##   • Gerçek GP: yalnızca 5., 10., 15. ... turlarda ilk kapıda açılır; diğer turlarda
 ##     3D kapı kemerleri gizlidir.
 ##   • Seçim sırasında get_tree().paused = true (ESC duraklatma menüsü açılmaz). Simülasyon
-##     _process içinde min(delta, 0.05) ile ilerlediği ve duraklatmada hiç çalışmadığı için
+##     _physics_process içinde sabit tick ile ilerlediği (turn-physics) ve duraklatmada hiç çalışmadığı için
 ##     kronometreler ve fizik delta'sı sıçramaz.
 ## Sonraki aşamaların bağlanma noktaları:
 ##   • Aşama 12–13 pit / bayraklar: race_state ve _process içindeki güncelleme sırası.
@@ -228,10 +228,9 @@ func _process(delta: float) -> void:
 		if _red_flag_active:
 			return
 
+	# turn-physics: araç fiziği _physics_process'te (sabit tick); burada yalnızca interpolasyonlu görsel.
 	for car: F1Car in cars:
-		car.process_car_interactions(cars, dt)
-	for car: F1Car in cars:
-		car.physics_step(dt, cars)
+		car.update_visual(dt)
 	camera.update_camera(dt)
 
 	# Aşama 12: AI pit kararları (yalnızca GP).
@@ -244,6 +243,17 @@ func _process(delta: float) -> void:
 	_update_standings()
 	_update_hud(dt)
 	_check_card_gates()
+
+
+## turn-physics: tüm araç fiziği sabit tick'te (Project Settings → Physics → Ticks Per Second, 60).
+## Deterministik sıra: önce tüm etkileşimler, sonra tüm fizik adımları (cars dizisi sırasıyla).
+func _physics_process(delta: float) -> void:
+	if spline == null or get_tree().paused or _red_flag_active:
+		return
+	for car: F1Car in cars:
+		car.process_car_interactions(cars, delta)
+	for car: F1Car in cars:
+		car.physics_step(delta, cars)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -313,9 +323,14 @@ func _read_config() -> void:
 			"ai_pace_min": float(_career_stage_data["ai_pace_min"]),
 			"ai_pace_max": float(_career_stage_data["ai_pace_max"]),
 			"boss_driver_id": String(_career_stage_data["boss_driver_id"]),
+			"ai_skill": F1AIDriver.skill_for_career_stage(int(_career_stage_data["stage"])),
 		}
 	elif race_type == "league":
 		_grid_options = LeagueManager.get_league_ai_pace_range(GameState.get_current_league_index())
+		_grid_options["ai_skill"] = F1AIDriver.skill_for_league(GameState.get_current_league_index())
+	else:
+		# Gerçek GP (ve diğerleri): tempo gerçek F1 değerleri, sürüş becerisi oyuncunun ligine göre.
+		_grid_options["ai_skill"] = F1AIDriver.skill_for_league(GameState.get_current_league_index())
 
 
 func _create_grid() -> void:
@@ -865,7 +880,7 @@ func _build_hud() -> void:
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
-	var hint: Label = UiKit.make_label("A/D veya ←/→: Serbest Sürüş  |  TAB: Tam Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
+	var hint: Label = UiKit.make_label("A/D, ←/→: Sürüş  |  S, ↓: Yavaşla  |  TAB: Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
 	hint.set_anchor(SIDE_TOP, 1.0)
 	hint.set_anchor(SIDE_BOTTOM, 1.0)
 	hint.offset_left = 18.0
@@ -1407,12 +1422,17 @@ func _make_mode_badge_label() -> Label:
 			var boss: Dictionary = DriverDatabase.get_driver_by_id(String(_career_stage_data["boss_driver_id"]))
 			var boss_name: String = DriverDatabase.get_short_display_name(boss) if not boss.is_empty() else "Boss"
 			return UiKit.make_label("★ BOSS: %s • HEDEF: 1. SIRA" % boss_name, 12, Color(1.0, 0.8, 0.18), true)
-		return UiKit.make_label("KARİYER AŞAMA %d/%d • HEDEF: %s" % [int(_career_stage_data["stage"]), CareerDatabase.TOTAL_STAGES,
-			CareerDatabase.get_pass_text(_career_stage_data)], 12, UiKit.COLOR_PLAYER, true)
+		return UiKit.make_label("KARİYER %d/%d • HEDEF: %s • RAKİP: %s" % [int(_career_stage_data["stage"]), CareerDatabase.TOTAL_STAGES,
+			CareerDatabase.get_pass_text(_career_stage_data), _ai_skill_badge()], 12, UiKit.COLOR_PLAYER, true)
 	if race_type == "league":
 		var league: Dictionary = GameState.get_current_league()
-		return UiKit.make_label("%s LİGİ • %d TUR" % [_upper_tr(String(league.get("name", ""))), total_laps], 12, league.get("color", UiKit.COLOR_TEXT), true)
+		return UiKit.make_label("%s LİGİ • %d TUR • RAKİP: %s" % [_upper_tr(String(league.get("name", ""))), total_laps, _ai_skill_badge()], 12, league.get("color", UiKit.COLOR_TEXT), true)
 	return null
+
+
+## turn-physics: rakip AI sürüş becerisi seviyesi (büyük harf, ör. "ÇAYLAK").
+func _ai_skill_badge() -> String:
+	return _upper_tr(F1AIDriver.get_skill_level_name(float(_grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL))))
 
 
 ## Ödül kutusu: kupa değişimi, lig yükselme şeridi, kariyer sonucu.
