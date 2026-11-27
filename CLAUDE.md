@@ -142,7 +142,7 @@ Kullanıcı isteği: "arayüz oyun gibi hissettirmiyor" → A–F'nin hepsini **
 Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol `C:/...` biçiminde olmalı).
 
 **Plan ve durum:**
-- [~] **B — görsel dil (başlandı, commit edilmedi):**
+- [~] **B — görsel dil (yarıda; yapılanlar commit edildi — 98ffeee):**
   - [x] `scripts/ui/game_theme.gd` (GameTheme): SystemFont Bahnschrift (kalın/başlık = FontVariation wght/wdth),
         `apply_button_style(button, Kind.PRIMARY/SECONDARY/GHOST/GOLD)` eğik (StyleBoxFlat.skew) F1 butonları,
         kök tema (kaydırma çubuğu, PopupMenu, ipucu, CheckBox, LineEdit).
