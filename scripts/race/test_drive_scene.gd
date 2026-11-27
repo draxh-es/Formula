@@ -112,7 +112,11 @@ func _create_cars() -> void:
 	_player = F1Car.new()
 	add_child(_player)
 	_player.configure_identity("player", GameState.player_name, "OYN", "AutoRace Takımı",
-		Color(0.88, 0.02, 0.0), Color(0.96, 0.96, 0.97), Color(1.0, 0.84, 0.0))
+		CarDesignDatabase.get_color(GameState.car_design, "primary"), CarDesignDatabase.get_color(GameState.car_design, "secondary"),
+		CarDesignDatabase.get_color(GameState.car_design, "helmet"))
+	# Görsel paket 3: Tasarım Stüdyosu tasarımı.
+	_player.visual.set_design(GameState.car_design.get("design", {}))
+	_player.visual.mat_accent.albedo_color = CarDesignDatabase.get_color(GameState.car_design, "accent")
 	_player.setup(_spline, _track_data, true)
 	_player.lap_completed.connect(_on_player_lap_completed)
 	_player.overtake_completed.connect(_on_player_overtake)

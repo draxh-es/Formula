@@ -66,3 +66,14 @@
   istenirse belirli bir dosya gösterilir.
 - Yanıtın sonunda: test sonuçları, spec'ten sapmalar, güncel klasör ağacı ve
   "Aşama N tamamlandı, Aşama N+1 için hazırım".
+
+## Görsel paket 3 — araç tasarımları (arac-tasarimlari dalı, 2026-11-27)
+- `scripts/car/car_design_database.gd` (CarDesignDatabase): 8 tasarım ekseni (ön kanat 5, burun 4, sidepod 4, arka kanat 4,
+  motor kapağı 3, jant 4, Halo 3, desen 15) + 12 hazır tasarım; oyuncu tasarımı `GameState.car_design`
+  ({design, primary/secondary/accent/helmet "#rrggbb", preset}) kayda yazılır; `set_car_design()` ile değişir.
+- `F1CarVisual.set_design()` tasarıma bağlı mesh'leri "taban@etiket" anahtarlı paylaşımlı mesh'lerle değiştirir
+  (ör. `chassis_primary@n1s2e0`), `set_design_colors()` + `mat_accent` desen rengi. Geometri: dosya sonundaki
+  "TASARIM GEOMETRİLERİ" bölümü (NOSE_T / MONO_T / POD_P parametreleri; desenler bu yüzeylere oturur).
+- Tasarım Stüdyosu: `scripts/ui/car_design_panel.gd` (ana menüde "Tasarım Stüdyosu", kendi 3B dünyasında dönen önizleme).
+- Yarış: oyuncu aracı tasarımı kullanır (pilot renkleri açıksa yalnız renkler pilottan); AI takımları
+  `CarDesignDatabase.ai_design_for(takım)` ile sabit, çeşitli tasarımlar alır. Tamamen görsel; statlara etkisi yok.
