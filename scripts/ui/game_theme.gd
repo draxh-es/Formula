@@ -159,6 +159,12 @@ static func get_theme() -> Theme:
 	theme.default_font_size = 14
 
 	theme.set_color("font_color", "Label", COLOR_TEXT)
+	# Not: pencere temasındaki default_font, tür bazlı aramada kullanılmaz → yazı tipini her türe açıkça ver.
+	for type_name: String in ["Label", "LineEdit", "TextEdit", "PopupMenu", "TooltipLabel", "ItemList", "Tree",
+			"TabBar", "TabContainer", "ProgressBar", "SpinBox", "CodeEdit", "GraphNode"]:
+		theme.set_font("font", type_name, get_font())
+	theme.set_font("normal_font", "RichTextLabel", get_font())
+	theme.set_font("bold_font", "RichTextLabel", get_bold_font())
 
 	# Varsayılan buton (özel stil verilmemiş tüm Button / OptionButton / MenuButton).
 	var probe: Button = Button.new()
