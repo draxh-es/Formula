@@ -151,7 +151,7 @@ static var _shared: CarPhysics = null
 
 @export_group("Hata Ayıklama")
 ## Oyuncu aracında yatay sürtünme debug göstergesi (yatay hız, tick kaybı, hedef, tavan, gerçek hız).
-@export var debug_scrub_overlay: bool = true
+@export var debug_scrub_overlay: bool = false
 
 
 ## Paylaşılan ayar nesnesi (.tres varsa oradan, yoksa varsayılanlar).

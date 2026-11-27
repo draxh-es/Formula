@@ -110,6 +110,9 @@ var _progression: Dictionary = {}
 # Aşama 12: GP lastik / pit arayüzü.
 var _gp_layer: CanvasLayer
 var _gp_overlay: GPPreRaceOverlay
+## Oyun arayüzü: GP dışı yarışlarda start öncesi tanıtım kartı. skip_intro (testler / aynı pistte yeniden başlat).
+var skip_intro: bool = false
+var _intro_overlay: RaceIntroOverlay = null
 var _gp_box: PanelContainer
 var _tire_ring: PanelContainer
 var _tire_ring_label: Label
@@ -215,8 +218,10 @@ func _ready() -> void:
 		_apply_resume_snapshot()
 	elif _is_gp:
 		_open_gp_briefing()
-	else:
+	elif skip_intro or bool(_original_config.get("skip_intro", false)):
 		_begin_lights()
+	else:
+		_open_race_intro()
 	print("[Yarış] %s • %d araç • %d tur • mod: %s • kart kapısı: %d • yenileme: %d" % [
 		String(track_data.get("name", "")), cars.size(), total_laps, String(race_config.get("mode", "")), _gate_ratios.size(), remaining_rerolls])
 
@@ -278,7 +283,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _results_panel != null and _results_panel.visible:
 			return
 		# Kart seçimi veya GP brifingi açıkken duraklatma menüsü açılmaz.
-		if _card_selection_open or (_gp_overlay != null and _gp_overlay.visible):
+		if _card_selection_open or (_gp_overlay != null and _gp_overlay.visible) or is_instance_valid(_intro_overlay):
 			return
 		_set_paused(not get_tree().paused)
 	elif event.is_action_pressed("pit_request") and _is_gp and race_state == RaceState.RACING and not get_tree().paused:
@@ -855,6 +860,8 @@ func _restart_race() -> void:
 	var config: Dictionary = _original_config.duplicate(true)
 	config["origin_track_id"] = String(_original_config.get("origin_track_id", _original_config.get("track_id", "random")))
 	config["track_id"] = String(track_data.get("id", "random"))
+	# Aynı pistte yeniden başlat: tanıtım kartı atlanır.
+	config["skip_intro"] = true
 	GameState.set_pending_race(config)
 	get_tree().paused = false
 	get_tree().reload_current_scene()
@@ -866,6 +873,7 @@ func _race_again() -> void:
 	if config.has("origin_track_id"):
 		config["track_id"] = config["origin_track_id"]
 		config.erase("origin_track_id")
+	config.erase("skip_intro")
 	GameState.set_pending_race(config)
 	get_tree().paused = false
 	get_tree().reload_current_scene()
@@ -922,14 +930,17 @@ func _build_hud() -> void:
 	_driver_passive_label.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_hud_root.add_child(_driver_passive_label)
 
-	var hint: Label = UiKit.make_label("A/D, ←/→: Sürüş  |  S, ↓: Yavaşla  |  TAB: Sıralama  |  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM)
-	hint.set_anchor(SIDE_TOP, 1.0)
-	hint.set_anchor(SIDE_BOTTOM, 1.0)
-	hint.offset_left = 18.0
-	hint.offset_right = 520.0
-	hint.offset_top = -34.0
-	hint.offset_bottom = -12.0
-	_hud_root.add_child(hint)
+	# Tuş ipucu koyu panelde (çim / asfalt üstünde okunur); alt kenara yaslı, içeriğe göre genişler.
+	var hint_panel: PanelContainer = UiKit.make_panel(UiKit.COLOR_PANEL, 8, 10, 4)
+	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_panel.set_anchor(SIDE_TOP, 1.0)
+	hint_panel.set_anchor(SIDE_BOTTOM, 1.0)
+	hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hint_panel.offset_left = 14.0
+	hint_panel.offset_top = -12.0
+	hint_panel.offset_bottom = -12.0
+	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  S: Yavaşla  •  TAB: Sıralama  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
+	_hud_root.add_child(hint_panel)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
 	# Koyu panel içinde: yeşil çim / gri asfalt üstünde de okunur.
@@ -1269,22 +1280,25 @@ func _show_results() -> void:
 	var center: CenterContainer = CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.add_child(center)
-	var panel: PanelContainer = UiKit.make_panel(UiKit.COLOR_PANEL_SOLID, 14, 24, 18)
+	var panel: PanelContainer = PanelContainer.new()
+	var panel_style: StyleBoxFlat = GameTheme.make_style(Color(0.07, 0.08, 0.10, 0.97), 6, UiKit.COLOR_ACCENT, 0, 24, 16)
+	panel_style.border_width_top = 4
+	panel_style.shadow_color = Color(0, 0, 0, 0.6)
+	panel_style.shadow_size = 24
+	panel.add_theme_stylebox_override("panel", panel_style)
 	panel.custom_minimum_size = Vector2(1060.0, 0.0)
 	center.add_child(panel)
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	panel.add_child(vbox)
 
-	var title: Label = UiKit.make_label("YARIŞ SONUCU", 26, UiKit.COLOR_TEXT, true)
-	vbox.add_child(title)
-	vbox.add_child(UiKit.make_label("%s  •  %s  •  %d tur  •  %d araç" % [
-		String(track_data.get("name", "")), String(track_data.get("country", "")), total_laps, cars.size()], 13, UiKit.COLOR_TEXT_DIM))
-
 	var player_result: Dictionary = {}
 	for result: Dictionary in _results:
 		if result["car"] == player:
 			player_result = result
+	# Oyun arayüzü: büyük bitiş sırası + karar yazısı + ilk 3 podyumu.
+	vbox.add_child(_build_results_hero(int(player_result.get("position", 0))))
+	UiFx.enter(panel, 0.0, 0.3)
 
 	# Oyuncu özeti
 	var summary: HBoxContainer = HBoxContainer.new()
@@ -1305,7 +1319,7 @@ func _show_results() -> void:
 	vbox.add_child(summary)
 
 	# Tam sıralama tablosu (solda) + KAZANILAN ÖDÜLLER (sağda); 720p'ye sığar.
-	var table_max_height: float = 250.0 if not collected.is_empty() else 310.0
+	var table_max_height: float = 220.0 if not collected.is_empty() else 280.0
 	var middle: HBoxContainer = HBoxContainer.new()
 	middle.add_theme_constant_override("separation", 12)
 	vbox.add_child(middle)
@@ -1350,27 +1364,105 @@ func _show_results() -> void:
 			vbox.add_child(_build_season_result_line())
 	vbox.add_child(_build_card_summary(collected))
 
+	# Oyun arayüzü: tek belirgin ana eylem (sağda, büyük), diğerleri ikincil.
 	var buttons: HBoxContainer = HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_theme_constant_override("separation", 10)
-	if not _season_summary.is_empty():
-		var season_button: Button = UiKit.make_button("Sezon Ekranına Dön", _go_to_season, true, 15, 42.0)
-		season_button.custom_minimum_size.x = 210.0
-		buttons.add_child(season_button)
-	if bool(_progression.get("career_passed", false)) and int(_progression.get("next_stage", 0)) <= CareerDatabase.TOTAL_STAGES:
-		var next_button: Button = UiKit.make_button("Sonraki Aşama (Aşama %d)" % int(_progression["next_stage"]), _start_next_stage, true, 15, 42.0)
-		next_button.custom_minimum_size.x = 230.0
-		buttons.add_child(next_button)
-	var shop: Button = UiKit.make_button("Mağaza & Sandık'a Git", _go_to_shop, false, 15, 42.0)
-	shop.custom_minimum_size.x = 230.0
-	buttons.add_child(shop)
-	var again: Button = UiKit.make_button("Tekrar Yarış", _race_again, true, 15, 42.0)
-	again.custom_minimum_size.x = 180.0
-	buttons.add_child(again)
-	var menu: Button = UiKit.make_button("Ana Menü", _go_to_menu, false, 15, 42.0)
-	menu.custom_minimum_size.x = 160.0
+	var menu: Button = UiKit.make_button("Ana Menü", _go_to_menu, false, 15, 46.0)
+	menu.custom_minimum_size.x = 150.0
 	buttons.add_child(menu)
+	var crate_count: int = (_rewards.get("crates_earned", []) as Array).size() if not _rewards.is_empty() else 0
+	var shop_text: String = "Kutuları Aç (%d)" % GameState.get_total_owned_crates() if GameState.get_total_owned_crates() > 0 else "Mağaza"
+	var shop: Button = UiKit.make_button(shop_text, _go_to_shop, false, 15, 46.0)
+	if crate_count > 0:
+		GameTheme.apply_button_style(shop, GameTheme.Kind.GOLD)
+	shop.custom_minimum_size.x = 190.0
+	buttons.add_child(shop)
+	var is_career: bool = bool(_progression.get("is_career", false))
+	var passed: bool = bool(_progression.get("career_passed", false))
+	var has_next: bool = passed and int(_progression.get("next_stage", 0)) <= CareerDatabase.TOTAL_STAGES
+	if not _season_summary.is_empty():
+		buttons.add_child(UiKit.make_button("Tekrar Yarış", _race_again, false, 15, 46.0))
+		var season_button: Button = UiKit.make_button("SEZON EKRANINA DÖN  ▶", _go_to_season, true, 17, 52.0)
+		season_button.custom_minimum_size.x = 260.0
+		buttons.add_child(season_button)
+	elif has_next:
+		buttons.add_child(UiKit.make_button("Tekrar Yarış", _race_again, false, 15, 46.0))
+		var next_button: Button = UiKit.make_button("SONRAKİ AŞAMA %d  ▶" % int(_progression["next_stage"]), _start_next_stage, true, 17, 52.0)
+		next_button.custom_minimum_size.x = 260.0
+		buttons.add_child(next_button)
+	elif is_career and not passed:
+		var retry: Button = UiKit.make_button("TEKRAR DENE  ↻", _restart_race, true, 17, 52.0)
+		retry.custom_minimum_size.x = 240.0
+		buttons.add_child(retry)
+	else:
+		var again: Button = UiKit.make_button("TEKRAR YARIŞ  ▶", _race_again, true, 17, 52.0)
+		again.custom_minimum_size.x = 240.0
+		buttons.add_child(again)
 	vbox.add_child(buttons)
+
+
+## Oyun arayüzü: sonuç ekranının üstü — büyük "P3", karar yazısı ("PODYUM!"), pist bilgisi ve ilk 3 podyumu.
+func _build_results_hero(position_value: int) -> Control:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	var color: Color = PODIUM_COLORS[position_value - 1] if position_value >= 1 and position_value <= 3 else UiKit.COLOR_TEXT
+	var big: Label = UiKit.make_label("P%d" % position_value, 64, color, true)
+	big.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(big)
+	var texts: VBoxContainer = VBoxContainer.new()
+	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	texts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	texts.add_theme_constant_override("separation", -2)
+	var verdict: String = "YARIŞ BİTTİ"
+	var verdict_color: Color = UiKit.COLOR_TEXT
+	if position_value == 1:
+		verdict = "KAZANDIN!"
+		verdict_color = PODIUM_COLORS[0]
+	elif position_value <= 3 and position_value >= 1:
+		verdict = "PODYUM!"
+		verdict_color = PODIUM_COLORS[position_value - 1]
+	if bool(_progression.get("is_career", false)):
+		if bool(_progression.get("career_passed", false)):
+			verdict += "  •  AŞAMA %d GEÇİLDİ" % int(_progression.get("career_stage", 0))
+			verdict_color = UiKit.COLOR_SUCCESS if position_value > 3 else verdict_color
+		else:
+			verdict = "HEDEF KAÇIRILDI  •  %s gerekiyordu" % CareerDatabase.get_pass_text(_career_stage_data)
+			verdict_color = UiKit.COLOR_BRAKE
+	texts.add_child(UiKit.make_label(verdict, 30, verdict_color, true))
+	texts.add_child(UiKit.make_label("%s  •  %s  •  %d tur  •  %d araç" % [
+		String(track_data.get("name", "")), String(track_data.get("country", "")), total_laps, cars.size()], 14, UiKit.COLOR_TEXT_DIM))
+	row.add_child(texts)
+
+	# İlk 3 podyumu: 2 - 1 - 3 basamakları.
+	var podium: HBoxContainer = HBoxContainer.new()
+	podium.add_theme_constant_override("separation", 4)
+	podium.alignment = BoxContainer.ALIGNMENT_END
+	for place: int in [2, 1, 3]:
+		if place > _results.size():
+			continue
+		var car: F1Car = _results[place - 1]["car"]
+		var step: VBoxContainer = VBoxContainer.new()
+		step.alignment = BoxContainer.ALIGNMENT_END
+		step.add_theme_constant_override("separation", 2)
+		var name_label: Label = UiKit.make_label(car.short_name, 14, Color.WHITE if car != player else UiKit.COLOR_PLAYER, true)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		step.add_child(name_label)
+		var block: PanelContainer = PanelContainer.new()
+		var block_style: StyleBoxFlat = GameTheme.make_style(Color(PODIUM_COLORS[place - 1], 0.9), 2, car.team_color, 0, 6, 2)
+		block_style.border_width_top = 4
+		block.add_theme_stylebox_override("panel", block_style)
+		block.custom_minimum_size = Vector2(64, [0, 58, 42, 30][place])
+		var number: Label = UiKit.make_label("%d" % place, 20, Color(0.08, 0.08, 0.1), true)
+		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		block.add_child(number)
+		step.add_child(block)
+		podium.add_child(step)
+	row.add_child(podium)
+	if position_value >= 1 and position_value <= 3:
+		AudioManager.play_ui_reward()
+	return row
 
 
 ## Sonuç ekranı: KAZANILAN ÖDÜLLER (Para dökümü, Elmas, ücretsiz kutu rozetleri).
@@ -1404,7 +1496,11 @@ func _build_rewards_box() -> Control:
 
 	var totals: HBoxContainer = HBoxContainer.new()
 	totals.add_theme_constant_override("separation", 12)
-	totals.add_child(UiKit.make_label("+%s Para" % UiKit.format_number(int(_rewards.get("total_coins", 0))), 20, Color(1.0, 0.78, 0.2), true))
+	# Oyun arayüzü: toplam para sayarak artar (tıkırtı sesiyle).
+	var coin_total: Label = UiKit.make_label("+0", 24, Color(1.0, 0.78, 0.2), true)
+	totals.add_child(coin_total)
+	totals.add_child(UiKit.make_label("Para", 16, Color(1.0, 0.78, 0.2), true))
+	UiFx.count_up(coin_total, 0, int(_rewards.get("total_coins", 0)), 1.2, "+", "", true)
 	var diamonds: int = int(_rewards.get("diamonds", 0))
 	if diamonds > 0:
 		totals.add_child(UiKit.make_label("+%d Elmas" % diamonds, 20, Color(0.35, 0.8, 1.0), true))
@@ -1537,6 +1633,46 @@ func _upper_tr(text: String) -> String:
 ## Aşama 13 bayrak sistemi bunu genişletir; Aşama 12'de her zaman Yeşil.
 func _get_current_flag() -> int:
 	return _race_control.current_flag if _race_control != null else GameConstants.FlagState.GREEN
+
+
+## Oyun arayüzü: GP dışı yarışlarda start öncesi tanıtım kartı (BAŞLA → 5 kırmızı ışık).
+func _open_race_intro() -> void:
+	race_state = RaceState.SETUP
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.layer = 12
+	add_child(layer)
+	var race_type: String = String(race_config.get("race_type", ""))
+	var mode_title: String = "HIZLI YARIŞ"
+	var mode_color: Color = UiKit.COLOR_ACCENT
+	var target: String = ""
+	if race_type == "career" and not _career_stage_data.is_empty():
+		mode_title = "KARİYER  •  AŞAMA %d / %d  •  %s" % [int(_career_stage_data["stage"]), CareerDatabase.TOTAL_STAGES, _upper_tr(String(_career_stage_data["title"]))]
+		target = "%s bitir" % CareerDatabase.get_pass_text(_career_stage_data)
+		if bool(_career_stage_data.get("is_boss", false)):
+			mode_color = Color(1.0, 0.8, 0.18)
+			var boss: Dictionary = DriverDatabase.get_driver_by_id(String(_career_stage_data["boss_driver_id"]))
+			mode_title = "★ BOSS YARIŞI: %s  •  AŞAMA %d" % [_upper_tr(String(boss.get("name", "Boss"))), int(_career_stage_data["stage"])]
+	elif race_type == "league":
+		var league: Dictionary = GameState.get_current_league()
+		mode_title = "%s LİGİ  •  HIZLI LİG YARIŞI" % _upper_tr(String(league.get("name", "")))
+		mode_color = league.get("color", UiKit.COLOR_ACCENT)
+		target = "Kupa topla — ilk sıralar daha çok kazandırır"
+	_intro_overlay = RaceIntroOverlay.new()
+	layer.add_child(_intro_overlay)
+	_intro_overlay.setup({
+		"mode_title": mode_title,
+		"mode_color": mode_color,
+		"track": track_data,
+		"laps": total_laps,
+		"cars": cars.size(),
+		"grid": player.grid_position if player != null else 1,
+		"target": target,
+		"rivals": F1AIDriver.get_skill_level_name(float(_grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL))),
+		"spline": spline,
+	})
+	_intro_overlay.start_requested.connect(func() -> void:
+		_intro_overlay = null
+		_begin_lights())
 
 
 func _open_gp_briefing() -> void:

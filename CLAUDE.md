@@ -180,7 +180,7 @@ Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol
       PR önerilenin altında → kariyer yarışı. Üst barın altında "SIRADAKİ HEDEF" şeridi. İlk açılış 4 adımlık tanıtım
       (Yarış → Para/kutu → Parça birleştir → PR artar → Sonraki aşama); `GameState.tutorial_seen` kayda yazılır
       (export/apply_save_dictionary!), Ayarlar'da "Nasıl Oynanır" ile tekrar açılır.
-- [ ] **E — yarış öncesi / sonrası:** GP dışı yarışlarda önce tanıtım kartı (pist adı/ülke/uzunluk, mini harita
+- [x] **E — yarış öncesi / sonrası (BİTTİ; `RaceIntroOverlay`, `_build_results_hero`, scrub debug kutusu varsayılan KAPALI, yarış tuş ipucu panelde):** GP dışı yarışlarda önce tanıtım kartı (pist adı/ülke/uzunluk, mini harita
       `TrackMinimap`, tur, araç, hedef, ödül, büyük BAŞLA; Enter/Space) → sonra ışıklar. Testler için
       `race_manager.skip_intro` (add_child'dan ÖNCE true); restart'ta atla. Sonuç ekranı (`_show_results`):
       podyum (ilk 3), ödüller `count_up` ile, lig kupası / kariyer ilerleme çubuğu, büyük "Sonraki Aşama".
