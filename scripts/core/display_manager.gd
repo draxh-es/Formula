@@ -15,6 +15,9 @@ const DEFAULTS: Dictionary = {
 	"quality": 1,
 	"show_fps": false,
 	"rear_mirror": true,
+	## ses-efekt: hız + ses efektleri bayrağı (düşük donanım / online için kapatılabilir) ve görsel stil.
+	"effects": true,
+	"speed_fx_style": 0,
 }
 
 
@@ -36,6 +39,9 @@ static func sanitize_settings(value: Variant) -> Dictionary:
 	result["quality"] = clampi(int(source.get("quality", 1)) if (source.get("quality", 1) is int or source.get("quality", 1) is float) else 1, 0, 2)
 	result["show_fps"] = bool(source.get("show_fps", false)) if source.get("show_fps", false) is bool else false
 	result["rear_mirror"] = bool(source.get("rear_mirror", true)) if source.get("rear_mirror", true) is bool else true
+	result["effects"] = bool(source.get("effects", true)) if source.get("effects", true) is bool else true
+	var style_value: Variant = source.get("speed_fx_style", 0)
+	result["speed_fx_style"] = clampi(int(style_value), 0, 3) if (style_value is int or style_value is float) else 0
 	return result
 
 

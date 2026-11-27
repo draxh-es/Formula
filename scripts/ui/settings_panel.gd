@@ -107,14 +107,22 @@ func _build_display_card() -> Control:
 	var quality_items: Array[String] = []
 	quality_items.assign(DisplayManager.QUALITY_NAMES)
 	_add_option_row(grid, "Grafik Kalitesi", quality_items, int(settings.get("quality", 1)), func(index: int) -> void: GameState.update_display_settings({"quality": index}))
+	var fx_items: Array[String] = []
+	fx_items.assign(SpeedFX.STYLE_NAMES)
+	_add_option_row(grid, "Hız Efekti Görünümü", fx_items, int(settings.get("speed_fx_style", 0)), func(index: int) -> void: GameState.update_display_settings({"speed_fx_style": index}))
 
 	var toggles: HBoxContainer = HBoxContainer.new()
 	toggles.add_theme_constant_override("separation", 16)
 	toggles.add_child(_make_toggle("Dikey Senkron (VSync)", bool(settings.get("vsync", true)), func(pressed: bool) -> void: GameState.update_display_settings({"vsync": pressed})))
 	toggles.add_child(_make_toggle("FPS Göster", bool(settings.get("show_fps", false)), func(pressed: bool) -> void: GameState.update_display_settings({"show_fps": pressed})))
 	toggles.add_child(_make_toggle("Arka Ayna", bool(settings.get("rear_mirror", true)), func(pressed: bool) -> void: GameState.update_display_settings({"rear_mirror": pressed})))
+	toggles.add_child(_make_toggle("Hız & Ses Efektleri", bool(settings.get("effects", true)), func(pressed: bool) -> void: GameState.update_display_settings({"effects": pressed})))
 	vbox.add_child(toggles)
 	vbox.add_child(UiKit.make_label("Düşük: MSAA kapalı, %75 3B çözünürlük • Orta: MSAA 2x • Yüksek: MSAA 4x + FXAA, keskin gölgeler", 11, UiKit.COLOR_TEXT_DIM))
+	var fx_note: Label = UiKit.make_label("Hız & Ses Efektleri: FOV artışı, kenar çizgi/bulanıklık, kerb/çim kamera titreşimi, pist kenarı direk/tabelaları, rüzgar/yüzey/fren ve rakip motor sesleri. Düşük donanımda kapatın (sonraki yarıştan geçerli).", 11, UiKit.COLOR_TEXT_DIM)
+	fx_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fx_note.custom_minimum_size.x = 360.0
+	vbox.add_child(fx_note)
 	return panel
 
 
@@ -276,17 +284,31 @@ func _build_audio_card() -> Control:
 	var test_row: HBoxContainer = HBoxContainer.new()
 	test_row.add_theme_constant_override("separation", 8)
 	test_row.add_child(UiKit.make_button("Ses Testi (Efekt)", func() -> void: AudioManager.play_race_finish(true), false, 12, 30.0))
-	test_row.add_child(UiKit.make_button("Motor Sesi Testi (2 sn)", _test_engine, false, 12, 30.0))
+	test_row.add_child(UiKit.make_button("Motor Sesi Testi (5 sn)", _test_engine, false, 12, 30.0))
 	vbox.add_child(test_row)
+	# ses-efekt: çarpışma sesi stili (Gerçekçi / Tok / Hafif) + test düğmesi (hafif → sert → ağır).
+	var crash_grid: GridContainer = GridContainer.new()
+	crash_grid.columns = 3
+	crash_grid.add_theme_constant_override("h_separation", 12)
+	var crash_items: Array[String] = []
+	crash_items.assign(SfxSynth.CRASH_STYLE_NAMES)
+	_add_option_row(crash_grid, "Çarpışma Sesi", crash_items, int(GameState.audio_settings.get("crash_style", 0)), func(index: int) -> void:
+		GameState.update_audio_settings({"crash_style": index})
+		AudioManager.play_contact(1))
+	crash_grid.add_child(UiKit.make_button("Çarpışma Testi", AudioManager.play_crash_test, false, 12, 30.0))
+	vbox.add_child(crash_grid)
 	return panel
 
 
+## Motor testi: duruştan azami hıza 8 vites (3.5 sn) + 1.5 sn azami hızda (tavan + vites geçişleri duyulur).
 func _test_engine() -> void:
 	AudioManager.start_engine_audio()
 	var tween: Tween = create_tween()
 	tween.tween_method(func(speed: float) -> void:
-		var gear_rpm: Vector2 = RaceHUD.compute_gear_rpm(speed)
-		AudioManager.update_engine_audio(speed, false, false, false, false, int(gear_rpm.x), gear_rpm.y), 60.0, 320.0, 2.0)
+		var gear_rpm: Vector2 = EngineSynth.compute_gear_rpm(speed, 330.0)
+		AudioManager.update_engine_audio(speed, false, false, false, false, int(gear_rpm.x), gear_rpm.y), 5.0, 330.0, 3.5).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tween.tween_method(func(speed: float) -> void:
+		AudioManager.update_engine_audio(speed, false, false, false, false, 8, 1.0), 330.0, 331.0, 1.5)
 	tween.tween_callback(AudioManager.stop_engine_audio)
 
 
