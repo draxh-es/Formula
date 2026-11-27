@@ -925,17 +925,22 @@ func _build_hud() -> void:
 	_hud_root.add_child(hint)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
+	# Koyu panel içinde: yeşil çim / gri asfalt üstünde de okunur.
+	var auto_line_panel: PanelContainer = UiKit.make_panel(UiKit.COLOR_PANEL, 8, 10, 4)
+	auto_line_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	auto_line_panel.set_anchor(SIDE_LEFT, 1.0)
+	auto_line_panel.set_anchor(SIDE_RIGHT, 1.0)
+	auto_line_panel.set_anchor(SIDE_TOP, 1.0)
+	auto_line_panel.set_anchor(SIDE_BOTTOM, 1.0)
+	auto_line_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	auto_line_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	auto_line_panel.offset_left = -14.0
+	auto_line_panel.offset_right = -14.0
+	auto_line_panel.offset_top = -12.0
+	auto_line_panel.offset_bottom = -12.0
+	_hud_root.add_child(auto_line_panel)
 	_auto_line_label = UiKit.make_label("", 13, UiKit.COLOR_TEXT_DIM, true)
-	_auto_line_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_auto_line_label.set_anchor(SIDE_LEFT, 1.0)
-	_auto_line_label.set_anchor(SIDE_RIGHT, 1.0)
-	_auto_line_label.set_anchor(SIDE_TOP, 1.0)
-	_auto_line_label.set_anchor(SIDE_BOTTOM, 1.0)
-	_auto_line_label.offset_left = -300.0
-	_auto_line_label.offset_right = -18.0
-	_auto_line_label.offset_top = -36.0
-	_auto_line_label.offset_bottom = -12.0
-	_hud_root.add_child(_auto_line_label)
+	auto_line_panel.add_child(_auto_line_label)
 	_refresh_auto_line_label()
 
 	_build_skills_panel()

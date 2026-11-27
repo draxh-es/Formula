@@ -72,6 +72,14 @@
   değilse oyuncu direksiyonunu `F1Car._line_driver` (Elit beceri, `F1AIDriver.follow_line_only` = sollama/savunma yok,
   yan yana güvenlik var) verir; A/D'ye basınca anında oyuncu. Otomatik pilot tahmini `F1Car.get_steering_plan()` ile bu
   planı kullanır. HUD: sağ altta "OTO ÇİZGİ: AÇIK/KAPALI [L]". Tempo/statlara etkisi yok; önündeki araca takılır (sollamaz).
+- **Savrulma planı (kullanıcı onayı 2026-11-28):** Adım 1 = görsel gövde duruşu + dinamik kamera (YAPILDI); Adım 2 = oversteer
+  fiziği, risk/ödül dengesi: oto çizgi limitin ~%94'ünde ve neredeyse hiç savrulmaz, manuel sürüş %97'ye kadar ama limitte sert
+  direksiyon / arka tekerle kerb-çim / temas / aşınmış lastikte savrulur; otomatik karşı direksiyon, nadir tam spin (birkaç sn
+  kayıp, yarış devam); Ayarlar'da "Savrulma: Kapalı / Hafif / Gerçekçi"; klavye direksiyonu kademeli; AI beceriye göre.
+- **Gövde duruşu (Adım 1, yalnız görsel):** `F1Car._update_body_attitude` (her karede) → `visual.rotation.y` =
+  viraj kayma açısı (yanal ivme/40 m/sn² × 0.08 rad, burun içe) + understeer (burun içe, ≤0.10 rad) + kerb/çim yalpalaması,
+  en fazla 0.16 rad. `visual_attitude_yaw` / `visual_lateral_g` alanlarını `ChaseCamera` okur: virajda 0.5 m dışa kayar,
+  bakış 0.6 m içe, gövde açısının %35'ini izler, ~0.9° yatar (SWING_* sabitleri). Fizik / tur süreleri değişmez.
 
 ## Test yöntemi
 - Derleme kontrolü:

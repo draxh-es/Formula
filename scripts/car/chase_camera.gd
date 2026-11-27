@@ -23,6 +23,13 @@ const FOV_SMOOTHING: float = 3.0
 const KERB_SHAKE: float = 0.025          # titreşim yoğunluğu 1.0 iken (çimde ~1.6)
 const CONTACT_SHAKE: float = 0.07
 
+## Adım 1 — dinamik kamera (yalnızca görüntü). Yanal ivme limitteyken (~4 g) değerler tam uygulanır.
+const SWING_OUTWARD: float = 0.5         # m, kamera viraj dışına kayar (gövdenin dış yanı görünür)
+const SWING_LOOK_INSIDE: float = 0.6     # m, bakış noktası viraj içine kayar
+const YAW_FOLLOW: float = 0.35           # gövde dönüşünün kameraya yansıyan oranı (geri kalanı ekranda görünür)
+const ROLL_MAX: float = 0.016            # rad (~0.9°) hafif yatış
+const SWING_SMOOTHING: float = 3.2       # 1/sn (gövdeden daha gecikmeli)
+
 var target: F1Car = null
 ## ses-efekt: atanırsa FOV ve yüzey titreşimini SpeedFX hesaplar (efekt bayrağı kapalıyken null → eski davranış).
 var speed_fx: SpeedFX = null
@@ -30,6 +37,8 @@ var speed_fx: SpeedFX = null
 var _lateral: float = 0.0
 var _shake_time: float = 0.0
 var _rumble: float = 0.0
+var _swing_g: float = 0.0
+var _swing_yaw: float = 0.0
 
 
 func _on_kerb_rumble(_car: F1Car, intensity: float) -> void:
@@ -62,6 +71,8 @@ func snap() -> void:
 		return
 	_lateral = target.lateral_pos * LATERAL_FOLLOW
 	fov = FOV_BASE
+	_swing_g = 0.0
+	_swing_yaw = 0.0
 	_apply_transform(Vector3.ZERO)
 
 
@@ -70,6 +81,9 @@ func update_camera(delta: float) -> void:
 		return
 	var smoothing: float = 1.0 - exp(-LATERAL_SMOOTHING * delta)
 	_lateral = lerpf(_lateral, target.visual_lateral * LATERAL_FOLLOW, smoothing)
+	var swing_blend: float = 1.0 - exp(-SWING_SMOOTHING * delta)
+	_swing_g = lerpf(_swing_g, target.visual_lateral_g, swing_blend)
+	_swing_yaw = lerpf(_swing_yaw, target.visual_attitude_yaw, swing_blend)
 
 	_shake_time += delta
 	var shake: Vector3 = Vector3.ZERO
@@ -108,5 +122,15 @@ func _apply_transform(shake: Vector3) -> void:
 	camera_point.y += HEIGHT
 	var look_point: Vector3 = spline.get_world_position(target.visual_distance + LOOK_AHEAD, _lateral * 0.6, margin)
 	look_point.y += LOOK_HEIGHT
+	# Adım 1 — dinamik kamera: virajda dışa savrulur ve viraj içine bakar, gövde dönüşünü gecikmeli
+	# izler, çok hafif yatar (yanal ivme / gövde açısı F1Car'da yumuşatılmış hâlde gelir).
+	var up: Vector3 = Vector3.UP
+	var right: Vector3 = spline.get_right_at(target.visual_distance)
+	# _swing_g > 0 = sola dönüş → kamera sağa (dışa), bakış sola (içe).
+	camera_point += right * _swing_g * SWING_OUTWARD
+	look_point -= right * (_swing_g * SWING_LOOK_INSIDE + _swing_yaw * (BACK_DISTANCE + LOOK_AHEAD) * YAW_FOLLOW)
+	var view_dir: Vector3 = (look_point - camera_point).normalized()
+	if view_dir.length_squared() > 0.5:
+		up = Vector3.UP.rotated(view_dir, -_swing_g * ROLL_MAX)
 	global_position = camera_point + shake
-	look_at(look_point, Vector3.UP)
+	look_at(look_point, up)

@@ -374,6 +374,26 @@ var is_at_track_limit: bool = false
 ## Pist dışına çıkış kayıtları: {"lap", "distance", "race_time", "side"} (ileride ceza sistemi).
 var track_limit_events: Array[Dictionary] = []
 var _rumble_intensity: float = 0.0
+
+# ==============================================================================
+# GÖVDE DURUŞU (Adım 1, yalnızca görsel — fiziği / tur sürelerini etkilemez)
+# ==============================================================================
+## Virajda burun hareket yönünün biraz içine bakar (lastik kayma açısı, limitte ~3.5°);
+## understeer'de burun içe bakarken araç dışa kayar; kerb / çimde hafif yalpalama.
+const ATTITUDE_CORNER_YAW: float = 0.08         # rad (~4.6°), yanal ivme ATTITUDE_REF_ACCEL iken
+const ATTITUDE_REF_ACCEL: float = 40.0          # m/sn² (~4 g, F1 viraj limiti mertebesi)
+const ATTITUDE_UNDERSTEER_YAW: float = 0.10     # rad, understeer fazlası ATTITUDE_UNDERSTEER_REF iken
+const ATTITUDE_UNDERSTEER_REF: float = 8.0      # m/sn²
+const ATTITUDE_KERB_WOBBLE: float = 0.012       # rad
+const ATTITUDE_GRASS_WOBBLE: float = 0.035      # rad
+const ATTITUDE_MAX_YAW: float = 0.16            # rad (~9°) — Adım 2 savrulma bunu aşacak
+const ATTITUDE_RESPONSE: float = 6.0            # 1/sn yumuşatma
+## Gövdenin hareket yönüne göre ek dönüşü (rad, + = burun sola) ve yumuşatılmış normalize yanal ivme
+## (-1..1, + = sola dönüş). Kamera ikisini de okur.
+var visual_attitude_yaw: float = 0.0
+var visual_lateral_g: float = 0.0
+var _attitude_time: float = 0.0
+
 var _target_tick: int = 0
 var _cached_physics_target: float = -1.0
 
@@ -858,7 +878,31 @@ func update_visual(delta: float) -> void:
 	visual.set_kerb_vibration(minf(_rumble_intensity, 1.0))
 	# multipliers.is_card_boosting (+ süreli add_modifier hız etkileri) -> arka ERS ışığı.
 	visual.set_pit_limiter_active(is_in_pit())
+	_update_body_attitude(delta)
 	visual.update_visuals(delta, current_speed, steer_input, is_braking, is_overtake_mode, is_card_boosting(), is_on_kerb)
+
+
+## Gövde duruşu (görsel): viraj kayma açısı + understeer + yüzey yalpalaması → visual düğümünün Y dönüşü.
+func _update_body_attitude(delta: float) -> void:
+	_attitude_time += delta
+	var target_yaw: float = 0.0
+	var lat_accel: float = 0.0
+	if not is_out_of_play() and current_speed > 3.0:
+		# Sola dönüşte path_curvature > 0 → yanal ivme > 0 → burun sola (+Y dönüşü).
+		lat_accel = current_speed * current_speed * path_curvature
+		target_yaw = clampf(lat_accel / ATTITUDE_REF_ACCEL, -1.0, 1.0) * ATTITUDE_CORNER_YAW
+		if understeer_excess > 0.0 and path_curvature != 0.0:
+			target_yaw += signf(path_curvature) * clampf(understeer_excess / ATTITUDE_UNDERSTEER_REF, 0.0, 1.0) * ATTITUDE_UNDERSTEER_YAW
+		var speed_factor: float = clampf(current_speed / 40.0, 0.2, 1.0)
+		if is_on_grass:
+			target_yaw += (sin(_attitude_time * 5.3) * 0.7 + sin(_attitude_time * 8.9 + 1.7) * 0.3) * ATTITUDE_GRASS_WOBBLE * speed_factor
+		elif _rumble_intensity > 0.0:
+			target_yaw += sin(_attitude_time * 13.0) * ATTITUDE_KERB_WOBBLE * minf(_rumble_intensity, 1.0) * speed_factor
+	target_yaw = clampf(target_yaw, -ATTITUDE_MAX_YAW, ATTITUDE_MAX_YAW)
+	var blend: float = 1.0 - exp(-ATTITUDE_RESPONSE * delta)
+	visual_attitude_yaw = lerpf(visual_attitude_yaw, target_yaw, blend)
+	visual_lateral_g = lerpf(visual_lateral_g, clampf(lat_accel / ATTITUDE_REF_ACCEL, -1.0, 1.0), blend)
+	visual.rotation.y = visual_attitude_yaw
 
 
 ## Hava koridoru, otomatik Overtake (DRS+ERS), savunma/bloklama ve yan yana temas.
@@ -1253,6 +1297,10 @@ func _update_transform(teleport: bool = true) -> void:
 		_vis_lat_curr = lateral_pos
 		visual_distance = distance_on_track
 		visual_lateral = lateral_pos
+		visual_attitude_yaw = 0.0
+		visual_lateral_g = 0.0
+		if visual != null:
+			visual.rotation.y = 0.0
 		if is_inside_tree():
 			global_transform = xf
 		else:
