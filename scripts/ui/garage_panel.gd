@@ -23,6 +23,9 @@ const MAX_TOTAL_PR: int = 1080
 
 var _root: VBoxContainer
 var _selected_uid: String = ""
+## Oyun arayüzü: üstte 3D araç vitrini; seçili parça araç üzerinde parlar ve kamera o bölgeye döner.
+var _showcase: CarShowcase
+var _showcase_caption: Label
 var _filter: int = FILTER_ALL
 var _sort_mode: int = SortMode.LEVEL
 var _refresh_queued: bool = false
@@ -107,6 +110,7 @@ func _refresh_all() -> void:
 	_refresh_summary()
 	_rebuild_detail()
 	_rebuild_inventory()
+	_refresh_showcase()
 	if _modal_root != null and _modal_root.visible:
 		_rebuild_modal()
 
@@ -121,12 +125,53 @@ func _build_ui() -> void:
 	_root.minimum_size_changed.connect(update_minimum_size)
 	add_child(_root)
 
+	_root.add_child(_build_showcase())
+
 	var top: HBoxContainer = HBoxContainer.new()
 	top.add_theme_constant_override("separation", 14)
 	_root.add_child(top)
 	top.add_child(_build_slots_column())
 	top.add_child(_build_performance_column())
 	_root.add_child(_build_inventory_section())
+
+
+## Oyun arayüzü: üstte 3D araç vitrini (seçili parça parlar, kamera o bölgeye döner).
+func _build_showcase() -> Control:
+	var frame: PanelContainer = PanelContainer.new()
+	var style: StyleBoxFlat = UiKit.make_style(Color(0.05, 0.055, 0.07, 0.85), 6, UiKit.COLOR_BORDER, 1, 2, 2)
+	frame.add_theme_stylebox_override("panel", style)
+	var holder: Control = Control.new()
+	holder.custom_minimum_size = Vector2(0, 250)
+	frame.add_child(holder)
+	_showcase = CarShowcase.new()
+	_showcase.zoom = 0.62
+	_showcase.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(_showcase)
+	var caption_box: VBoxContainer = VBoxContainer.new()
+	caption_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption_box.position = Vector2(16, 12)
+	caption_box.add_theme_constant_override("separation", -2)
+	caption_box.add_child(UiKit.make_label("ARACIN", 12, UiKit.COLOR_TEXT_DIM, true))
+	_showcase_caption = UiKit.make_label("Bir parça seç: araç üzerinde gösterilir", 20, UiKit.COLOR_TEXT, true)
+	caption_box.add_child(_showcase_caption)
+	holder.add_child(caption_box)
+	return frame
+
+
+func _refresh_showcase() -> void:
+	if _showcase == null:
+		return
+	var part: Dictionary = GameState.find_part_by_uid(_selected_uid)
+	if part.is_empty():
+		_showcase.highlight_part(-1)
+		_showcase_caption.text = "Bir parça seç: araç üzerinde gösterilir"
+		_showcase_caption.add_theme_color_override("font_color", UiKit.COLOR_TEXT)
+		return
+	var part_type: int = int(part.get("part_type", part.get("type", -1)))
+	_showcase.highlight_part(part_type)
+	var rarity: int = int(part.get("rarity", 0))
+	_showcase_caption.text = "%s  •  Sv. %d  •  %s" % [_upper_tr(GameConstants.get_part_name(part_type)), int(part.get("level", 1)), GameConstants.get_rarity_name(rarity)]
+	_showcase_caption.add_theme_color_override("font_color", GameConstants.get_rarity_color(rarity))
 
 
 func _build_slots_column() -> Control:

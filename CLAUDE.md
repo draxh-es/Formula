@@ -184,7 +184,7 @@ Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol
       `TrackMinimap`, tur, araç, hedef, ödül, büyük BAŞLA; Enter/Space) → sonra ışıklar. Testler için
       `race_manager.skip_intro` (add_child'dan ÖNCE true); restart'ta atla. Sonuç ekranı (`_show_results`):
       podyum (ilk 3), ödüller `count_up` ile, lig kupası / kariyer ilerleme çubuğu, büyük "Sonraki Aşama".
-- [ ] **F — garaj 3D:** GaragePanel üstünde SubViewport'ta dönen araç; parça seçilince ilgili kök vurgulanır
+- [x] **F — garaj 3D (BİTTİ; GaragePanel `_build_showcase` / `_refresh_showcase`, CarShowcase.zoom 0.62):** GaragePanel üstünde SubViewport'ta dönen araç; parça seçilince ilgili kök vurgulanır
       (Teker→wheels_root, Ön Kanat→front_wing_root, Arka Kanat→rear_wing_root, Motor/Gövde→chassis_root,
       ERS→floor_root; material_overlay emisyon nabzı) ve kamera o bölgeye döner.
 - [ ] Son: tüm ekranların ekran görüntüsü, kısa yarış testi (headless), `developer`'a merge, hafızayı güncelle,

@@ -9,7 +9,7 @@ extends SubViewportContainer
 
 const CAMERA_POSITION: Vector3 = Vector3(5.7, 2.45, 6.8)
 const LOOK_TARGET: Vector3 = Vector3(0.0, 0.42, 0.0)
-const HIGHLIGHT_COLOR: Color = Color(1.0, 0.82, 0.25)
+const HIGHLIGHT_COLOR: Color = Color(1.0, 0.9, 0.45)
 
 ## Parça türü → aracı hangi yönden göstermeli (turntable açısı, rad) ve hangi görsel kökler parlar.
 const PART_VIEW: Dictionary = {
@@ -24,6 +24,8 @@ const PART_VIEW: Dictionary = {
 var auto_spin: bool = true
 ## Kadraj kaydırması (m): negatif → araç ekranın sağında görünür. Ana ekran -1.6, garaj 0.
 var h_offset: float = 0.0
+## Kamera uzaklık çarpanı (1.0 = varsayılan; garajın geniş-alçak çerçevesinde daha yakın).
+var zoom: float = 1.0
 var spin_speed: float = 0.32
 
 var _viewport: SubViewport
@@ -134,7 +136,7 @@ func _build() -> void:
 	## Kamera yatay kaydırma: araç kadrajın sağına oturur (solda bilgi yazıları).
 	camera.h_offset = h_offset
 	_viewport.add_child(camera)
-	camera.look_at_from_position(CAMERA_POSITION, LOOK_TARGET, Vector3.UP)
+	camera.look_at_from_position(LOOK_TARGET + (CAMERA_POSITION - LOOK_TARGET) * zoom, LOOK_TARGET, Vector3.UP)
 	camera.current = true
 
 	_highlight_mat = StandardMaterial3D.new()
@@ -171,7 +173,7 @@ func _process(delta: float) -> void:
 	if _ring_mat != null:
 		_ring_mat.emission_energy_multiplier = 2.0 + sin(_time * 2.2) * 0.5
 	if not _highlighted.is_empty():
-		_highlight_mat.albedo_color.a = 0.28 + sin(_time * 5.0) * 0.16
+		_highlight_mat.albedo_color.a = 0.6 + sin(_time * 5.0) * 0.25
 
 
 func _gui_input(event: InputEvent) -> void:
