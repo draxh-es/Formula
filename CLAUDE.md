@@ -134,3 +134,49 @@
   `audio_settings.crash_style` (0 Gerçekçi, 1 Tok, 2 Hafif). Bayrak kapalı: SpeedFX/direkler kurulmaz, kamera eski FOV'da,
   yalnızca oyuncu motoru çalar.
 - HUD vites göstergesi motor sesiyle aynı modeli kullanır (`RaceHUD.compute_gear_rpm(hız, azami_hız)`); 8. viteste LED yanıp sönmez.
+
+## OYUN ARAYÜZÜ — DEVAM NOTU (oyun-arayuzu dalı, 2026-11-28)
+Kullanıcı isteği: "arayüz oyun gibi hissettirmiyor" → A–F'nin hepsini **`oyun-arayuzu`** dalında yap
+(worktree `Documents\F1AutoRacePC_ui`, `developer` b6c73af'tan), test et, bitince **`developer`'a birleştir**
+(`Documents\F1AutoRacePC_dev` klasöründe `git merge oyun-arayuzu`). Kullanıcı uyuyor; onay beklemeden bitir.
+Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol `C:/...` biçiminde olmalı).
+
+**Plan ve durum:**
+- [~] **B — görsel dil (başlandı, commit edilmedi):**
+  - [x] `scripts/ui/game_theme.gd` (GameTheme): SystemFont Bahnschrift (kalın/başlık = FontVariation wght/wdth),
+        `apply_button_style(button, Kind.PRIMARY/SECONDARY/GHOST/GOLD)` eğik (StyleBoxFlat.skew) F1 butonları,
+        kök tema (kaydırma çubuğu, PopupMenu, ipucu, CheckBox, LineEdit).
+  - [x] `scripts/autoload/ui_fx.gd` (autoload **UiFx**, project.godot'a eklendi): kök temayı uygular, `node_added` ile
+        HER butona hover büyüme + ses, basma/yaylanma, PRIMARY/GOLD'da onay sesi; yardımcılar `enter`,
+        `enter_staggered`, `count_up(label, from, to, …)`, `pulse`.
+  - [x] AudioManager: `play_ui_hover/confirm/swipe/tick/reward` (+ ayrı `_ui_hover_player`).
+  - [ ] SIRADAKİ: `UiKit.make_label` bold → `GameTheme.get_bold_font()` (kontur hilesi yerine);
+        `UiKit.make_button` → `GameTheme.apply_button_style` (accent=PRIMARY) ve `play_ui_click` bağlantısını kaldır
+        (UiFx çalıyor). Derle + ekran görüntüsü, commit "Arayüz B: …".
+- [ ] **A — temizlik** (main_menu yeniden yazılırken): "Aşama N Test", "Grid Testi", "PİST VERİTABANI … HAZIR",
+      "AKTİF (AŞAMA N)", "F12: Geliştirici Paneli", Kontroller listesindeki F12 satırı kaldırılacak; Sürüş Testi →
+      **"Serbest Antrenman"**, Pist önizleme → **"Pist Rehberi"** (Yarış Modları'nda ikincil buton olarak kalsın).
+      `driver_database.gd:75` "(Aşama 12 GP stratejisinde…)" → "(GP lastik stratejisinde…)";
+      `test_drive_scene.gd:211` "F1 SÜRÜŞ TESTİ • AŞAMA 3" → "SERBEST ANTRENMAN". Teknik metinler sadeleşecek
+      (ör. race_modes "AI seviyesi: tempo 0.958–0.982" → "Rakipler: Çaylak").
+- [ ] **C — yeni ana ekran / gezinme:** sol "NAVİGASYON" paneli kalkar → üst barın altında yatay sekme çubuğu
+      (aktif sekme kırmızı alt çizgi; rozet sayaçları korunur: Mağaza ücretsiz kutu, Görevler, Ligler).
+      Ana ekran: solda 3D dönen oyuncu aracı (CarDesignPanel'deki önizleme dünyasına bak), sağda büyük
+      **"DEVAM ET — Kariyer Aşama N: ad"** kartı (ödül önizlemesi + Önerilen/Senin PR), altında Hızlı Lig / Gerçek GP;
+      altta ikonlu kutucuklar (Garaj, Pilotlar, Mağaza, Görevler, Ligler, Tasarım) — ikonlar `_draw` ile çizilir.
+      Para/elmas üst barda `UiFx.count_up` ile sayarak değişir; ekran değişiminde `UiFx.enter` + `play_ui_swipe`.
+      "Oyundan Çık" ayarlar/ana ekran altında küçük.
+- [ ] **D — ilerleme rehberi:** `scripts/progression/progress_guide.gd` (ProgressGuide.get_next_goal() →
+      {title, detail, button, screen/action}); öncelik: ücretsiz kutu → alınabilir görev → birleştirilebilir parça →
+      PR önerilenin altında → kariyer yarışı. Üst barın altında "SIRADAKİ HEDEF" şeridi. İlk açılış 4 adımlık tanıtım
+      (Yarış → Para/kutu → Parça birleştir → PR artar → Sonraki aşama); `GameState.tutorial_seen` kayda yazılır
+      (export/apply_save_dictionary!), Ayarlar'da "Nasıl Oynanır" ile tekrar açılır.
+- [ ] **E — yarış öncesi / sonrası:** GP dışı yarışlarda önce tanıtım kartı (pist adı/ülke/uzunluk, mini harita
+      `TrackMinimap`, tur, araç, hedef, ödül, büyük BAŞLA; Enter/Space) → sonra ışıklar. Testler için
+      `race_manager.skip_intro` (add_child'dan ÖNCE true); restart'ta atla. Sonuç ekranı (`_show_results`):
+      podyum (ilk 3), ödüller `count_up` ile, lig kupası / kariyer ilerleme çubuğu, büyük "Sonraki Aşama".
+- [ ] **F — garaj 3D:** GaragePanel üstünde SubViewport'ta dönen araç; parça seçilince ilgili kök vurgulanır
+      (Teker→wheels_root, Ön Kanat→front_wing_root, Arka Kanat→rear_wing_root, Motor/Gövde→chassis_root,
+      ERS→floor_root; material_overlay emisyon nabzı) ve kamera o bölgeye döner.
+- [ ] Son: tüm ekranların ekran görüntüsü, kısa yarış testi (headless), `developer`'a merge, hafızayı güncelle,
+      kullanıcıya Türkçe özet (spec dışı kararlar dahil).

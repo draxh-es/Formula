@@ -34,6 +34,9 @@ var _noise_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _ui_player: AudioStreamPlayer
+## Oyun arayüzü: üzerine gelme sesi ayrı çalarda (tıklamayı kesmesin).
+var _ui_hover_player: AudioStreamPlayer
+var _last_hover_ms: int = 0
 var _sfx_index: int = 0
 var _sounds: Dictionary = {}
 var _crash_sounds: Array = []          # [güç][çeşit] → AudioStreamWAV
@@ -55,6 +58,9 @@ func _ready() -> void:
 	_ui_player = AudioStreamPlayer.new()
 	_ui_player.bus = BUS_UI
 	add_child(_ui_player)
+	_ui_hover_player = AudioStreamPlayer.new()
+	_ui_hover_player.bus = BUS_UI
+	add_child(_ui_hover_player)
 	_generate_sounds()
 	if _crash_style_built == -1:
 		_build_crash_sounds(int(_settings["crash_style"]))
@@ -349,6 +355,12 @@ func _play_ui(sound_name: String) -> void:
 # ==============================================================================
 func _generate_sounds() -> void:
 	_sounds["ui_click"] = _tone([1400.0], 0.045, 0.002, 0.04, "square", 0.0, 0.0, 0.35)
+	# Oyun arayüzü sesleri (üzerine gelme, onay, ekran geçişi, ödül sayacı).
+	_sounds["ui_hover"] = _tone([2300.0], 0.022, 0.002, 0.018, "sine", 0.0, 0.0, 0.10)
+	_sounds["ui_confirm"] = _tone([330.0, 495.0], 0.20, 0.004, 0.14, "saw", 0.12, 990.0, 0.32)
+	_sounds["ui_swipe"] = _tone([180.0], 0.16, 0.03, 0.12, "sine", 0.55, 520.0, 0.14)
+	_sounds["ui_tick"] = _tone([1760.0], 0.028, 0.001, 0.02, "sine", 0.0, 0.0, 0.22)
+	_sounds["ui_reward"] = _seq([[783.99, 0.08], [1046.5, 0.08], [1567.98, 0.22]], "sine", 0.42)
 	_sounds["light_beep"] = _tone([440.0], 0.20, 0.005, 0.06, "sine", 0.0, 0.0, 0.6)
 	_sounds["lights_out"] = _tone([880.0, 1320.0], 0.40, 0.005, 0.25, "sine", 0.0, 0.0, 0.6)
 	_sounds["overtake_drs"] = _tone([320.0], 0.40, 0.02, 0.2, "saw", 0.35, 950.0, 0.45)
@@ -450,3 +462,41 @@ func _wav(data: PackedByteArray) -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+
+
+# ==============================================================================
+# OYUN ARAYÜZÜ SESLERİ (UiFx kullanır)
+# ==============================================================================
+## Buton üzerine gelme: çok kısa, yumuşak tık (40 ms içinde tekrar çalmaz).
+func play_ui_hover() -> void:
+	var now: int = Time.get_ticks_msec()
+	if now - _last_hover_ms < 40 or _ui_hover_player == null or not _sounds.has("ui_hover"):
+		return
+	_last_hover_ms = now
+	_ui_hover_player.stream = _sounds["ui_hover"]
+	_ui_hover_player.play()
+
+
+## Ana eylem butonu (Yarışa Başla, Devam Et...): yükselen onay sesi.
+func play_ui_confirm() -> void:
+	_play_ui("ui_confirm")
+
+
+## Ekran geçişi: hafif "whoosh".
+func play_ui_swipe() -> void:
+	if _ui_hover_player == null or not _sounds.has("ui_swipe"):
+		return
+	_ui_hover_player.stream = _sounds["ui_swipe"]
+	_ui_hover_player.play()
+
+
+## Ödül sayacı tıkırtısı ve bitiş sesi.
+func play_ui_tick() -> void:
+	if _ui_hover_player == null or not _sounds.has("ui_tick"):
+		return
+	_ui_hover_player.stream = _sounds["ui_tick"]
+	_ui_hover_player.play()
+
+
+func play_ui_reward() -> void:
+	_play_ui("ui_reward")

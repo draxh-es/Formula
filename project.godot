@@ -24,6 +24,7 @@ TrackDatabase="*res://scripts/autoload/track_database.gd"
 AudioManager="*res://scripts/autoload/audio_manager.gd"
 GameState="*res://scripts/autoload/game_state.gd"
 DevConsole="*res://scripts/autoload/dev_console_layer.gd"
+UiFx="*res://scripts/autoload/ui_fx.gd"
 
 [display]
 
