@@ -189,3 +189,14 @@ Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol
       ERS→floor_root; material_overlay emisyon nabzı) ve kamera o bölgeye döner.
 - [ ] Son: tüm ekranların ekran görüntüsü, kısa yarış testi (headless), `developer`'a merge, hafızayı güncelle,
       kullanıcıya Türkçe özet (spec dışı kararlar dahil).
+
+## SONRAKİ İŞ — ETKİLEŞİMLİ ÖĞRETİCİ (kullanıcı isteği 2026-11-28, arayüz bittikten SONRA)
+"Arayüz düzenlemeleri bittikten sonra **başka bir dalda** oyuna öğretici ekle. Öğretici tüm mekanikleri, arabanın nasıl
+sürülmesi gerektiğini **etkileşimli** öğretsin; kullanıcı **beceremediğinde geri sarsın**; **bir yarış içerisinde**
+her şeyi tanıtsın." → `oyun-arayuzu` developer'a birleştirildikten sonra `developer`'dan yeni dal (ör. `ogretici`,
+worktree `Documents\F1AutoRacePC_tut`). Mekanik listesi: A/D direksiyon (kademeli), otomatik gaz/fren, dış-iç-dış
+yarış çizgisi, kerb/çim, understeer, savrulma + spin, S "Yavaşla" (yalnız düzlük), hava koridoru (slipstream),
+otomatik Overtake/DRS, sollama/savunma, yetenek kartı kapısı, L oto çizgi, GP'de lastik/pit (P), bayraklar.
+Geri sarma: adım başında araç durumunu (distance, lateral, speed, slip…) kaydet → başarısızlıkta (çim, spin, hedef
+kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + tekrar dene. Ana menü / Yarış Modları'nda
+"Öğretici" girişi; ilk açılışta davet. Arayüz dalındaki "Nasıl İlerlerim" (ilerleme döngüsü) özeti ayrı kalır.
