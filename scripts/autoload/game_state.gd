@@ -78,6 +78,10 @@ var owned_crates: Dictionary = {"part_standard": 1, "driver_standard": 1}
 var requested_menu_tab: String = ""
 ## Oyun arayüzü: ilk açılıştaki "Nasıl İlerlerim" tanıtımı görüldü mü (kayda yazılır).
 var progress_intro_seen: bool = false
+## Öğretici tamamlandı mı (kayda yazılır; ödül bir kez).
+var tutorial_completed: bool = false
+## Çalışma zamanı: öğretici yarışında görev ilerlemesi sayılmaz (kayda yazılmaz).
+var mission_progress_enabled: bool = true
 ## Aşama 13: Yarış Modları ekranında açılacak alt görünüm ("season").
 var requested_race_modes_view: String = ""
 
@@ -122,6 +126,7 @@ func reset_to_defaults(emit_signals: bool = true) -> void:
 	vip_level = 0
 	dev_mode_unlocked = false
 	progress_intro_seen = false
+	tutorial_completed = false
 	vip_last_claim_date = ""
 	coins = STARTING_COINS
 	diamonds = STARTING_DIAMONDS
@@ -1159,6 +1164,8 @@ func ensure_missions_synced() -> void:
 
 ## Görev ilerlemesi kaydeder; yeni tamamlananlar için sinyal + bildirim yayar.
 func record_mission_progress(metric: String, amount: int = 1, is_absolute_max: bool = false) -> Array[Dictionary]:
+	if not mission_progress_enabled:
+		return [] as Array[Dictionary]
 	ensure_missions_synced()
 	var completed: Array[Dictionary] = MissionManager.record_progress(missions, metric, amount, is_absolute_max)
 	for mission: Dictionary in completed:
@@ -1440,6 +1447,7 @@ func export_save_dictionary() -> Dictionary:
 		"vip_level": vip_level,
 		"dev_mode_unlocked": dev_mode_unlocked,
 		"progress_intro_seen": progress_intro_seen,
+		"tutorial_completed": tutorial_completed,
 		"vip_last_claim_date": vip_last_claim_date,
 		"coins": coins,
 		"diamonds": diamonds,
@@ -1475,6 +1483,7 @@ func apply_save_dictionary(data: Dictionary) -> void:
 	vip_level = SaveManager.sanitize_int(data.get("vip_level", 0), 0, 0, GameConstants.MAX_VIP_LEVEL)
 	dev_mode_unlocked = SaveManager.sanitize_bool(data.get("dev_mode_unlocked", false), false)
 	progress_intro_seen = SaveManager.sanitize_bool(data.get("progress_intro_seen", false), false)
+	tutorial_completed = SaveManager.sanitize_bool(data.get("tutorial_completed", false), false)
 	vip_last_claim_date = SaveManager.sanitize_string(data.get("vip_last_claim_date", ""), "")
 	coins = SaveManager.sanitize_int(data.get("coins", STARTING_COINS), STARTING_COINS, 0)
 	diamonds = SaveManager.sanitize_int(data.get("diamonds", STARTING_DIAMONDS), STARTING_DIAMONDS, 0)
@@ -1650,3 +1659,26 @@ func mark_progress_intro_seen() -> void:
 		return
 	progress_intro_seen = true
 	save_now()
+
+
+## Öğretici tamamlandı: ilk seferde ödül verir (+500 Para, +10 Elmas). Döndürür: ödül verildi mi.
+const TUTORIAL_REWARD_COINS: int = 500
+const TUTORIAL_REWARD_DIAMONDS: int = 10
+
+
+func complete_tutorial() -> bool:
+	mission_progress_enabled = true
+	if tutorial_completed:
+		save_now()
+		return false
+	tutorial_completed = true
+	add_coins(TUTORIAL_REWARD_COINS)
+	add_diamonds(TUTORIAL_REWARD_DIAMONDS)
+	EventBus.state_changed.emit()
+	save_now()
+	return true
+
+
+## Öğretici yarış ayarı (Red Bull Ring, oyuncu + 2 park edilmiş yardımcı araç, uzun tur sayısı; director bitirir).
+func make_tutorial_race_config() -> Dictionary:
+	return {"mode": "normal", "race_type": "tutorial", "track_id": "red_bull_ring", "car_count": 3, "total_laps": 30}

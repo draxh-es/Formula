@@ -113,6 +113,11 @@ var _gp_overlay: GPPreRaceOverlay
 ## Oyun arayüzü: GP dışı yarışlarda start öncesi tanıtım kartı. skip_intro (testler / aynı pistte yeniden başlat).
 var skip_intro: bool = false
 var _intro_overlay: RaceIntroOverlay = null
+## Öğretici modu (race_type "tutorial"): kart kapıları / ödül / görev ilerlemesi kapalı, TutorialDirector yönetir.
+var tutorial_mode: bool = false
+## Öğretici: L (oto çizgi) ilgili derse kadar kilitli.
+var tutorial_lock_auto_line: bool = false
+var tutorial_director: Node = null
 var _gp_box: PanelContainer
 var _tire_ring: PanelContainer
 var _tire_ring_label: Label
@@ -218,6 +223,8 @@ func _ready() -> void:
 		_apply_resume_snapshot()
 	elif _is_gp:
 		_open_gp_briefing()
+	elif tutorial_mode:
+		_start_tutorial()
 	elif skip_intro or bool(_original_config.get("skip_intro", false)):
 		_begin_lights()
 	else:
@@ -283,14 +290,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _results_panel != null and _results_panel.visible:
 			return
 		# Kart seçimi veya GP brifingi açıkken duraklatma menüsü açılmaz.
-		if _card_selection_open or (_gp_overlay != null and _gp_overlay.visible) or is_instance_valid(_intro_overlay):
+		if _card_selection_open or (_gp_overlay != null and _gp_overlay.visible) or is_instance_valid(_intro_overlay) \
+				or (tutorial_director != null and tutorial_director.call("is_blocking_pause")):
 			return
 		_set_paused(not get_tree().paused)
 	elif event.is_action_pressed("pit_request") and _is_gp and race_state == RaceState.RACING and not get_tree().paused:
 		get_viewport().set_input_as_handled()
 		_toggle_player_pit()
 	elif event.is_action_pressed("auto_racing_line") and not event.is_echo() and not get_tree().paused \
-			and player != null and not player.has_finished:
+			and player != null and not player.has_finished and not tutorial_lock_auto_line:
 		get_viewport().set_input_as_handled()
 		_toggle_auto_line()
 
@@ -353,6 +361,7 @@ func _read_config() -> void:
 
 	# Aşama 11: yarış türü (career / league / gp) ve AI tempo / boss seçenekleri.
 	var race_type: String = String(config.get("race_type", "gp" if _is_gp else "league"))
+	tutorial_mode = race_type == "tutorial"
 	race_config = {
 		"mode": mode,
 		"race_type": race_type,
@@ -713,6 +722,9 @@ func _check_card_gates() -> void:
 	var curr_ratio: float = _get_player_ratio()
 	var prev_ratio: float = _prev_player_ratio
 	_prev_player_ratio = curr_ratio
+	# Öğretici: kart kapısını TutorialDirector açar.
+	if tutorial_mode:
+		return
 	if race_state != RaceState.RACING or _card_selection_open or player == null:
 		return
 	if player.has_finished or not player.race_started or player.total_distance < 0.0:
@@ -2499,6 +2511,8 @@ func _get_player_screen_rect() -> Rect2:
 
 func _exit_tree() -> void:
 	AudioManager.stop_engine_audio()
+	# Öğretici sonrası görev ilerlemesi yeniden açık.
+	GameState.mission_progress_enabled = true
 
 
 func _refresh_tower() -> void:
@@ -2549,3 +2563,41 @@ func _refresh_tower() -> void:
 				var final_color: Color = text_color if is_player_row or key != "gap" else UiKit.COLOR_TEXT_DIM
 				label.add_theme_color_override("font_color", final_color)
 				label.add_theme_color_override("font_outline_color", final_color)
+
+
+# ==============================================================================
+# ÖĞRETİCİ (race_type "tutorial")
+# ==============================================================================
+## Yardımcı AI araçları park edilir; TutorialDirector karşılama kartını gösterir, BAŞLA'da ışıkları yakar.
+func _start_tutorial() -> void:
+	race_state = RaceState.SETUP
+	GameState.mission_progress_enabled = false
+	tutorial_lock_auto_line = true
+	for car: F1Car in cars:
+		if car != player:
+			car.set_tutorial_parked(true)
+	var director: TutorialDirector = TutorialDirector.new()
+	director.name = "TutorialDirector"
+	add_child(director)
+	director.setup(self)
+	tutorial_director = director
+
+
+## Öğretici: ışıkları yak (director çağırır).
+func tutorial_begin_lights() -> void:
+	_begin_lights()
+
+
+## Öğretici: kart seçim ekranını aç (kart dersi).
+func tutorial_open_card_selection() -> void:
+	if player != null:
+		_open_card_selection(0, player.current_lap)
+
+
+func tutorial_flash(text: String, color: Color, duration: float = 1.3) -> void:
+	if _flash_box != null:
+		UiKit.flash_message(_flash_box, text, color, duration)
+
+
+func is_tutorial_racing() -> bool:
+	return race_state == RaceState.RACING

@@ -207,6 +207,9 @@ const KEYBOARD_STEER_RATE: float = 7.5
 const KEYBOARD_STEER_RELEASE: float = 12.0
 var oversteer: CarOversteer = CarOversteer.new()
 var _manual_steer: float = 0.0
+
+## Öğretici: park edilmiş araç pistte yok sayılır (görünmez, fizik çalışmaz) — trafik dersinde açılır.
+var tutorial_parked: bool = false
 ## Görsel: savrulma açısı iki fizik tick'i arasında interpolasyonla (rad, + = burun sola).
 var visual_slip: float = 0.0
 var _slip_prev: float = 0.0
@@ -807,7 +810,7 @@ func get_time_at_distance(race_distance: float) -> float:
 # KARE GÜNCELLEMESİ
 # ==============================================================================
 func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
-	if spline == null:
+	if spline == null or tutorial_parked:
 		return
 	var dt: float = minf(delta, 0.05)
 	_physics_tick += 1
@@ -1662,7 +1665,7 @@ func apply_gp_car_snapshot(snap: Dictionary) -> void:
 # ==============================================================================
 ## Pit yolunda veya yarış dışı: ana pist etkileşimlerine katılmaz.
 func is_out_of_play() -> bool:
-	return is_retired or pit_state != PitState.ON_TRACK
+	return is_retired or tutorial_parked or pit_state != PitState.ON_TRACK
 
 
 ## Aracı yarış dışı bırakır (DNF). Araç yavaşlayıp pist kenarında durur.
@@ -1909,3 +1912,55 @@ static func _simulate_lap(kappas: PackedFloat32Array, spacing: float, top: float
 		var avg: float = (speeds[i] + speeds[(i + 1) % count]) * 0.5
 		time += spacing / maxf(avg, 1.0)
 	return time
+
+
+# ==============================================================================
+# ÖĞRETİCİ: park etme + durum kaydetme / geri sarma
+# ==============================================================================
+## Aracı pistten kaldırır (görünmez, fizik yok) ya da geri koyar.
+func set_tutorial_parked(parked: bool) -> void:
+	tutorial_parked = parked
+	visible = not parked
+	if parked:
+		current_speed = 0.0
+		lateral_velocity = 0.0
+		is_overtake_mode = false
+		overtake_charge = 0.0
+
+
+## Geri sarma noktası: konum, hız, tur ve zamanlama.
+func capture_state() -> Dictionary:
+	return {
+		"distance_on_track": distance_on_track,
+		"total_distance": total_distance,
+		"current_lap": current_lap,
+		"current_lap_time": current_lap_time,
+		"lateral_pos": lateral_pos,
+		"current_speed": current_speed,
+		"race_clock": race_clock,
+		"overtakes_made": overtakes_made,
+	}
+
+
+## Kaydedilen noktaya ışınlar; kayma, savrulma, direksiyon ve Overtake durumu sıfırlanır.
+func restore_state(state: Dictionary) -> void:
+	distance_on_track = float(state.get("distance_on_track", distance_on_track))
+	total_distance = float(state.get("total_distance", total_distance))
+	current_lap = int(state.get("current_lap", current_lap))
+	current_lap_time = float(state.get("current_lap_time", current_lap_time))
+	lateral_pos = float(state.get("lateral_pos", lateral_pos))
+	current_speed = float(state.get("current_speed", current_speed))
+	race_clock = float(state.get("race_clock", race_clock))
+	overtakes_made = int(state.get("overtakes_made", overtakes_made))
+	lateral_velocity = 0.0
+	_manual_steer = 0.0
+	_contact_timer = 0.0
+	is_in_contact = false
+	is_overtake_mode = false
+	overtake_timer = 0.0
+	overtake_charge = 0.0
+	_relative_order.clear()
+	_lap_time_invalid = true
+	oversteer.reset()
+	_reset_turn_physics()
+	_update_transform(true)
