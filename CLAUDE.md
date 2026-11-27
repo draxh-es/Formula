@@ -80,6 +80,17 @@
   viraj kayma açısı (yanal ivme/40 m/sn² × 0.08 rad, burun içe) + understeer (burun içe, ≤0.10 rad) + kerb/çim yalpalaması,
   en fazla 0.16 rad. `visual_attitude_yaw` / `visual_lateral_g` alanlarını `ChaseCamera` okur: virajda 0.5 m dışa kayar,
   bakış 0.6 m içe, gövde açısının %35'ini izler, ~0.9° yatar (SWING_* sabitleri). Fizik / tur süreleri değişmez.
+- **Savrulma fiziği (Adım 2, YAPILDI):** `scripts/car/car_oversteer.gd` (`CarOversteer`, araç başına `F1Car.oversteer`,
+  RNG kimlikten deterministik). Durum: `slip` (gövde açısı, rad, + = burun sola) + `slip_rate`; otomatik karşı direksiyon
+  = sönümlü yay (RECOVERY_K / ZETA), açı SPIN_THRESHOLD'u aşarsa tam spin (360°, SPIN_DECEL, dışa kayma, direksiyon/gaz yok,
+  sonra devam). Tetikleyiciler: oyuncu limitte (tutuş kullanımı > 0.90) sert direksiyon (yol eğriliği sarsıntısı > 55 m/sn³),
+  çim/kerb, temas başlangıcı, AI hatası (kullanım > 0.72, Çaylak 0.03/sn → Elit 0.004/sn, %15 büyük hata), GP lastik < %40.
+  Mod `display_settings.spin_mode` (0 Kapalı, 1 Hafif varsayılan, 2 Gerçekçi; Ayarlar → Ekran "Savrulma"), RaceManager
+  `CarOversteer.mode`'a yazar (tüm araçlar). Oto çizgi: limit payı `F1Car.AUTO_LINE_MARGIN` 0.94 + itki ×0.2.
+  Klavye direksiyonu kademeli (`KEYBOARD_STEER_RATE`). Görsel: `visual.rotation.y = attitude + visual_slip` (tick arası
+  interpolasyon, 2π sarma düzeltmeli); kamera savrulmanın en fazla 0.3 rad'ını izler; oyuncu spininde "SPİN!" mesajı.
+  Test (3 tur × Monza/Silverstone/Monaco): oto çizgi 0 savrulma; klavye botu Hafif 9 turda 2 savrulma 0 spin, Gerçekçi
+  ~4–18 savrulma/tur, 9 turda 1 spin; AI Gerçekçi'de Çaylak ~1 savrulma / 5 araç-tur, Hafif'te yalnız küçük yalpalama.
 
 ## Test yöntemi
 - Derleme kontrolü:

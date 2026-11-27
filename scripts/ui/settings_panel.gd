@@ -110,6 +110,9 @@ func _build_display_card() -> Control:
 	var fx_items: Array[String] = []
 	fx_items.assign(SpeedFX.STYLE_NAMES)
 	_add_option_row(grid, "Hız Efekti Görünümü", fx_items, int(settings.get("speed_fx_style", 0)), func(index: int) -> void: GameState.update_display_settings({"speed_fx_style": index}))
+	var spin_items: Array[String] = []
+	spin_items.assign(CarOversteer.MODE_NAMES)
+	_add_option_row(grid, "Savrulma", spin_items, int(settings.get("spin_mode", 1)), func(index: int) -> void: GameState.update_display_settings({"spin_mode": index}))
 
 	var toggles: HBoxContainer = HBoxContainer.new()
 	toggles.add_theme_constant_override("separation", 16)
@@ -123,6 +126,10 @@ func _build_display_card() -> Control:
 	fx_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fx_note.custom_minimum_size.x = 360.0
 	vbox.add_child(fx_note)
+	var spin_note: Label = UiKit.make_label("Savrulma: limitte sert direksiyon, çim / kerb ve temas aracı savurabilir; otomatik karşı direksiyon toparlar, büyük hatada tam spin. Otomatik yarış çizgisi (yarışta L) daha temkinli gider ve neredeyse hiç savrulmaz. Sonraki yarıştan geçerli.", 11, UiKit.COLOR_TEXT_DIM)
+	spin_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	spin_note.custom_minimum_size.x = 360.0
+	vbox.add_child(spin_note)
 	return panel
 
 

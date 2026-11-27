@@ -20,6 +20,8 @@ const DEFAULTS: Dictionary = {
 	"speed_fx_style": 0,
 	## Otomatik yarış çizgisi (L tuşu): A/D basılı değilken oyuncu aracı yarış çizgisini izler.
 	"auto_racing_line": false,
+	## Savrulma (oversteer) sertliği: 0 Kapalı, 1 Hafif, 2 Gerçekçi (CarOversteer.Mode).
+	"spin_mode": 1,
 }
 
 
@@ -45,6 +47,8 @@ static func sanitize_settings(value: Variant) -> Dictionary:
 	var style_value: Variant = source.get("speed_fx_style", 0)
 	result["speed_fx_style"] = clampi(int(style_value), 0, 3) if (style_value is int or style_value is float) else 0
 	result["auto_racing_line"] = bool(source.get("auto_racing_line", false)) if source.get("auto_racing_line", false) is bool else false
+	var spin_value: Variant = source.get("spin_mode", 1)
+	result["spin_mode"] = clampi(int(spin_value), 0, 2) if (spin_value is int or spin_value is float) else 1
 	return result
 
 

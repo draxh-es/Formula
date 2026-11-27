@@ -29,6 +29,7 @@ const SWING_LOOK_INSIDE: float = 0.6     # m, bakış noktası viraj içine kaya
 const YAW_FOLLOW: float = 0.35           # gövde dönüşünün kameraya yansıyan oranı (geri kalanı ekranda görünür)
 const ROLL_MAX: float = 0.016            # rad (~0.9°) hafif yatış
 const SWING_SMOOTHING: float = 3.2       # 1/sn (gövdeden daha gecikmeli)
+const SLIP_FOLLOW_MAX: float = 0.3      # rad — savrulma açısının kameraya yansıyan en büyük kısmı
 
 var target: F1Car = null
 ## ses-efekt: atanırsa FOV ve yüzey titreşimini SpeedFX hesaplar (efekt bayrağı kapalıyken null → eski davranış).
@@ -83,7 +84,8 @@ func update_camera(delta: float) -> void:
 	_lateral = lerpf(_lateral, target.visual_lateral * LATERAL_FOLLOW, smoothing)
 	var swing_blend: float = 1.0 - exp(-SWING_SMOOTHING * delta)
 	_swing_g = lerpf(_swing_g, target.visual_lateral_g, swing_blend)
-	_swing_yaw = lerpf(_swing_yaw, target.visual_attitude_yaw, swing_blend)
+	# Savrulmada kamera gövdeyi kısmen izler (spinde baş döndürmesin diye sınırlı).
+	_swing_yaw = lerpf(_swing_yaw, target.visual_attitude_yaw + clampf(target.visual_slip, -SLIP_FOLLOW_MAX, SLIP_FOLLOW_MAX), swing_blend)
 
 	_shake_time += delta
 	var shake: Vector3 = Vector3.ZERO

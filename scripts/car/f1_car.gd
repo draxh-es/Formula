@@ -199,6 +199,19 @@ var auto_line_enabled: bool = false
 var auto_line_steering: bool = false
 var _line_driver: F1AIDriver = null
 
+## Savrulma (Adım 2): risk / ödül — otomatik yarış çizgisi limitin %94'ünde gider (manuel: CarPhysics.target_margin
+## = %97) ve savrulma itkileri CarOversteer.AUTO_LINE_RISK ile küçülür.
+const AUTO_LINE_MARGIN: float = 0.94
+## Klavye direksiyonu kademeli: tam kırma ~0.13 sn, bırakma ~0.08 sn (kazara sert hareketi yumuşatır).
+const KEYBOARD_STEER_RATE: float = 7.5
+const KEYBOARD_STEER_RELEASE: float = 12.0
+var oversteer: CarOversteer = CarOversteer.new()
+var _manual_steer: float = 0.0
+## Görsel: savrulma açısı iki fizik tick'i arasında interpolasyonla (rad, + = burun sola).
+var visual_slip: float = 0.0
+var _slip_prev: float = 0.0
+var _slip_curr: float = 0.0
+
 # ==============================================================================
 # STAT / MODIFIER ALTYAPISI (Aşama 5 kartlar, Aşama 6 parçalar, Aşama 7 pilotlar)
 # ==============================================================================
@@ -508,6 +521,8 @@ func _notify_driver_passive(passive_id: String) -> void:
 
 func configure_identity(id: String, full_name: String, short_code: String, team: String, primary: Color, secondary: Color, helmet: Color) -> void:
 	car_id = id
+	# Savrulma RNG: kimliğe bağlı, deterministik (aynı grid → aynı yarış).
+	oversteer = CarOversteer.new(hash(id) + 7919)
 	driver_name = full_name
 	short_name = short_code
 	team_name = team
@@ -817,14 +832,23 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 	auto_line_steering = false
 	if is_out_of_play():
 		steer = 0.0
+		_manual_steer = 0.0
 	elif is_player and not has_finished and input_enabled:
-		steer = Input.get_axis("move_left", "move_right")
+		var axis: float = Input.get_axis("move_left", "move_right")
+		# Klavye: hedefe kademeli yaklaş (yön değiştirirken ve bırakırken hızlı, basarken ~0.13 sn).
+		var rate: float = KEYBOARD_STEER_RELEASE if absf(axis) < absf(_manual_steer) or signf(axis) != signf(_manual_steer) else KEYBOARD_STEER_RATE
+		_manual_steer = move_toward(_manual_steer, axis, rate * dt)
+		steer = _manual_steer
 		# Otomatik yarış çizgisi: A/D basılı değilken direksiyonu çizgi sürücüsü verir.
-		if auto_line_enabled and _line_driver != null and absf(steer) < 0.05:
+		if auto_line_enabled and _line_driver != null and absf(axis) < 0.05:
 			steer = _line_driver.compute_steer_input(self, all_cars, spline, dt)
 			auto_line_steering = true
+			_manual_steer = 0.0
 	elif ai_driver != null:
 		steer = ai_driver.compute_steer_input(self, all_cars, spline, dt)
+	# Tam spin sırasında direksiyon etkisiz.
+	if oversteer.is_spinning:
+		steer = 0.0
 	steer_input = clampf(steer, -1.0, 1.0)
 	# turn-physics: tek kontrol girdisi katmanı. Gaz/fren aşağıda otomatik pilottan dolar.
 	controls.steer = steer_input
@@ -853,6 +877,9 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 			_update_pit_speed(dt)
 		else:
 			_update_on_track(dt)
+		# Pit / yarış dışı / start beklemesi: savrulma açısı yumuşakça sıfırlanır (pistte _update_on_track çağırır).
+		if is_retired or _start_delay > 0.0 or pit_state != PitState.ON_TRACK:
+			oversteer.step(self, dt, 0.0, 0.0, 0.0, 100.0)
 		_advance(dt)
 		if tire_wear_enabled:
 			_update_pit_state(previous_distance, dt)
@@ -875,6 +902,7 @@ func update_visual(delta: float) -> void:
 		global_transform = _xf_prev.interpolate_with(_xf_curr, fraction)
 	visual_distance = spline.wrap_distance(_vis_dist_prev + spline.distance_delta(_vis_dist_prev, _vis_dist_curr) * fraction)
 	visual_lateral = lerpf(_vis_lat_prev, _vis_lat_curr, fraction)
+	visual_slip = lerpf(_slip_prev, _slip_curr, fraction)
 	visual.set_kerb_vibration(minf(_rumble_intensity, 1.0))
 	# multipliers.is_card_boosting (+ süreli add_modifier hız etkileri) -> arka ERS ışığı.
 	visual.set_pit_limiter_active(is_in_pit())
@@ -902,7 +930,7 @@ func _update_body_attitude(delta: float) -> void:
 	var blend: float = 1.0 - exp(-ATTITUDE_RESPONSE * delta)
 	visual_attitude_yaw = lerpf(visual_attitude_yaw, target_yaw, blend)
 	visual_lateral_g = lerpf(visual_lateral_g, clampf(lat_accel / ATTITUDE_REF_ACCEL, -1.0, 1.0), blend)
-	visual.rotation.y = visual_attitude_yaw
+	visual.rotation.y = visual_attitude_yaw + visual_slip
 
 
 ## Hava koridoru, otomatik Overtake (DRS+ERS), savunma/bloklama ve yan yana temas.
@@ -1126,12 +1154,32 @@ func _update_on_track(dt: float) -> void:
 	if controls.manual_slow and controls.brake < 0.01 and physics.is_straight(spline, distance_on_track):
 		controls.throttle = 0.0
 		controls.brake = physics.manual_slow_brake
+	# Savrulma (Adım 2): tutuş kullanımı + sürücü türüne göre risk; spin sırasında gaz/fren yok (yavaşlama spinden).
+	var a_max: float = physics.max_lateral_accel(current_speed, physics.get_surface_grip(surface), corner_scale, mech_grip, aero)
+	var usage: float = current_speed * current_speed * absf(path_curvature) / maxf(a_max, 0.1)
+	var risk: float = 1.0
+	var mistake_rate: float = 0.0
+	if is_player:
+		risk = CarOversteer.AUTO_LINE_RISK if auto_line_steering else 1.0
+	elif ai_driver != null:
+		mistake_rate = lerpf(CarOversteer.AI_MISTAKE_ROOKIE, CarOversteer.AI_MISTAKE_ELITE, ai_driver.driving_skill)
+	oversteer.step(self, dt, usage, risk, mistake_rate, tire_health if tire_wear_enabled else 100.0, is_player)
+	if oversteer.is_spinning:
+		controls.throttle = 0.0
+		controls.brake = 0.0
 	is_braking = controls.brake > 0.02
 
 	physics.step_lateral(self, dt, corner_scale, mech_grip, aero)
+	# Spin: araç virajın dışına kayar (pist sınırı / bariyer yine geçerli).
+	if oversteer.spin_drift != 0.0:
+		lateral_pos = _clamp_to_track_limits(lateral_pos + oversteer.spin_drift / get_usable_half_width() * dt)
 	# Bu tick'te konuma eklenen understeer kayma hızı (sonraki ölçümde direksiyon hareketinden ayrılır).
 	_scrub_prev_slide = slide_velocity
 	physics.step_longitudinal(self, dt, top, accel_now, brake_now, _card_kerb_loss_mult * _part_kerb_loss_mult * _drv_kerb_loss_mult)
+	# Savrulma hız kaybı (kayma açısına bağlı; spinde sert).
+	if oversteer.extra_decel > 0.0:
+		var floor_speed: float = CarOversteer.SPIN_EXIT_SPEED if oversteer.is_spinning else 0.0
+		current_speed = maxf(current_speed - oversteer.extra_decel * dt, minf(current_speed, floor_speed))
 
 	if is_blocked and current_speed > _block_speed:
 		current_speed = _block_speed
@@ -1159,6 +1207,8 @@ func get_target_margin() -> float:
 		# Dar sokak pistinde (duvarlar arası, kaçış alanı az) AI biraz daha temkinli.
 		var street_caution: float = 0.02 if spline != null and spline.is_street_circuit() else 0.0
 		return minf(ai_driver.corner_margin, physics.target_margin) - street_caution
+	if auto_line_steering:
+		return minf(AUTO_LINE_MARGIN, physics.target_margin)
 	return physics.target_margin
 
 
@@ -1298,6 +1348,10 @@ func _update_transform(teleport: bool = true) -> void:
 		visual_distance = distance_on_track
 		visual_lateral = lateral_pos
 		visual_attitude_yaw = 0.0
+		oversteer.reset()
+		_slip_prev = 0.0
+		_slip_curr = 0.0
+		visual_slip = 0.0
 		visual_lateral_g = 0.0
 		if visual != null:
 			visual.rotation.y = 0.0
@@ -1312,6 +1366,11 @@ func _update_transform(teleport: bool = true) -> void:
 		_vis_dist_curr = distance_on_track
 		_vis_lat_prev = _vis_lat_curr
 		_vis_lat_curr = lateral_pos
+		_slip_prev = _slip_curr
+		_slip_curr = oversteer.slip
+		# Spin bitişinde açı 2π sarılır: interpolasyon geri dönmesin.
+		if absf(_slip_curr - _slip_prev) > PI:
+			_slip_prev += TAU * signf(_slip_curr - _slip_prev)
 
 
 # ==============================================================================

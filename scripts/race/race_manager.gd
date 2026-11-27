@@ -177,6 +177,8 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_rng.randomize()
 	_read_config()
+	# Savrulma (Adım 2): Ayarlar → Savrulma (Kapalı / Hafif / Gerçekçi), tüm araçlar için.
+	CarOversteer.mode = int(GameState.display_settings.get("spin_mode", CarOversteer.Mode.LIGHT))
 
 	builder = TrackBuilder3D.new()
 	builder.name = "TrackBuilder"
@@ -241,6 +243,11 @@ func _process(delta: float) -> void:
 	for car: F1Car in cars:
 		car.update_visual(dt)
 	camera.update_camera(dt)
+	# Savrulma: oyuncu tam spin attıysa kısa uyarı.
+	if player != null and player.oversteer.spin_started_flag:
+		player.oversteer.spin_started_flag = false
+		if _flash_box != null:
+			UiKit.flash_message(_flash_box, "SPİN!", Color(1.0, 0.45, 0.25), 1.2)
 
 	# Aşama 12: AI pit kararları (yalnızca GP).
 	if _is_gp and race_state == RaceState.RACING:
