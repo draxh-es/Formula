@@ -55,6 +55,8 @@ var driving_skill: float = DEFAULT_SKILL
 var corner_margin: float = CORNER_MARGIN_ELITE
 ## Yarış çizgisi genişliğinin kullanılan oranı.
 var line_usage: float = 1.0
+## Otomatik yarış çizgisi (oyuncu, L tuşu): sollama / savunma / hava koridoru yok; yalnızca çizgi + yan yana güvenlik.
+var follow_line_only: bool = false
 var _plan_line: RacingLine = null
 var _plan_offset: float = 0.0
 
@@ -165,6 +167,11 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 			elif long_diff < 0.0 and -long_diff < behind_gap:
 				behind = other
 				behind_gap = -long_diff
+
+		# Otomatik yarış çizgisi: önde / arkada kimse "yok" sayılır (yan yana güvenlik aşağıda yine çalışır).
+		if follow_line_only:
+			ahead = null
+			behind = null
 
 		# 2) Sollama / hava koridoru.
 		if ahead != null and ahead_gap >= OVERTAKE_SCAN_MIN and ahead_gap <= OVERTAKE_SCAN_MAX:

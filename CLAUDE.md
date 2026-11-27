@@ -67,6 +67,11 @@
   1 tick gecikmeli) → sürtünme ivmesi k·v² (k_düzlük 0.04 → k_viraj 0.07, pist merkez yarıçapı 1000→250 m) +
   geçici tavan hedef·(1 − c·(|v|−1 m/sn)); hız tavanın üstündeyse gaz kesilir, fren YAPILMAZ. Alanlar `F1Car.scrub_*`,
   katsayılar CarPhysics "Yatay Sürtünme" grubu. Debug göstergesi `ScrubDebugOverlay` (`debug_scrub_overlay` ile kapatılır).
+- **Otomatik yarış çizgisi (developer, 2026-11-27):** yarışta **L** (`auto_racing_line` girdisi) aç/kapa; ayar
+  `display_settings.auto_racing_line` (varsayılan kapalı, kayda yazılır, `GameState.set_auto_racing_line`). Açıkken A/D basılı
+  değilse oyuncu direksiyonunu `F1Car._line_driver` (Elit beceri, `F1AIDriver.follow_line_only` = sollama/savunma yok,
+  yan yana güvenlik var) verir; A/D'ye basınca anında oyuncu. Otomatik pilot tahmini `F1Car.get_steering_plan()` ile bu
+  planı kullanır. HUD: sağ altta "OTO ÇİZGİ: AÇIK/KAPALI [L]". Tempo/statlara etkisi yok; önündeki araca takılır (sollamaz).
 
 ## Test yöntemi
 - Derleme kontrolü:

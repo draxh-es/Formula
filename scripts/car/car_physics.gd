@@ -283,10 +283,10 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	var limit_pos: float = spline.get_track_limit_lateral(d0, 1.0) * usable
 	var limit_neg: float = -spline.get_track_limit_lateral(d0, -1.0) * usable
 	var steering: bool = absf(steer) > 0.02
-	# AI planı (oyuncu ve komut dosyalı test sürücüleri için null).
+	# Direksiyon planı: AI kendi planı, oyuncu otomatik yarış çizgisindeyken çizgi planı; aksi halde null.
 	var plan: F1AIDriver = null
-	if not car.is_player and car.ai_driver != null and car.ai_driver.has_plan():
-		plan = car.ai_driver
+	if car.get_steering_plan() != null:
+		plan = car.get_steering_plan()
 
 	var step: float = arc_step
 	var count: int = maxi(2, int(ceil(lookahead_distance / step)))

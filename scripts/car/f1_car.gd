@@ -191,6 +191,14 @@ var best_lap_time: float = 0.0
 ## Oyuncu girişini geçici olarak kapatmak için (ör. sonuç ekranı).
 var input_enabled: bool = true
 
+## Otomatik yarış çizgisi (oyuncu, L tuşu): açıkken A/D basılı değilse araç yarış çizgisini
+## (RacingLine, Elit genişlik) izler; A/D'ye basınca kontrol anında oyuncuya geçer.
+## Gaz/fren zaten otomatik; bu yalnızca direksiyonu doldurur. Statlara / hıza etkisi yoktur.
+var auto_line_enabled: bool = false
+## Bu tick'te direksiyonu otomatik çizgi mi verdi (otomatik pilot tahmini ve HUD okur).
+var auto_line_steering: bool = false
+var _line_driver: F1AIDriver = null
+
 # ==============================================================================
 # STAT / MODIFIER ALTYAPISI (Aşama 5 kartlar, Aşama 6 parçalar, Aşama 7 pilotlar)
 # ==============================================================================
@@ -500,6 +508,27 @@ func set_ai_driver(driver: F1AIDriver) -> void:
 		cornering_multiplier = driver.cornering_skill
 
 
+## Otomatik yarış çizgisini açar / kapatır (oyuncu aracı). Sürücü tempo / statlara dokunmaz.
+func set_auto_line(enabled: bool) -> void:
+	auto_line_enabled = enabled
+	if enabled and _line_driver == null:
+		# Elit beceri = çizginin tamamı; sollama / savunma yok (follow_line_only).
+		_line_driver = F1AIDriver.new(1.0, 1.0, 0.25, 0.2, 0.0, 7, 1.0)
+		_line_driver.follow_line_only = true
+	if not enabled:
+		auto_line_steering = false
+
+
+## Otomatik pilotun ileri tahmininde kullanılacak direksiyon planı: AI kendi planı,
+## oyuncu yalnızca otomatik yarış çizgisi direksiyonu verirken; aksi halde null (direksiyon tahmini).
+func get_steering_plan() -> F1AIDriver:
+	if not is_player:
+		return ai_driver if ai_driver != null and ai_driver.has_plan() else null
+	if auto_line_steering and _line_driver != null and _line_driver.has_plan():
+		return _line_driver
+	return null
+
+
 ## Aracı start çizgisinin gerisindeki grid cebine, hızı 0 olacak şekilde yerleştirir.
 func set_grid_start(start_distance: float, start_lateral: float) -> void:
 	place_at(start_distance, start_lateral, 0.0)
@@ -765,10 +794,15 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 
 	# Direksiyon: oyuncu girişi veya AI komutu (pit yolunda direksiyon kilitli).
 	var steer: float = 0.0
+	auto_line_steering = false
 	if is_out_of_play():
 		steer = 0.0
 	elif is_player and not has_finished and input_enabled:
 		steer = Input.get_axis("move_left", "move_right")
+		# Otomatik yarış çizgisi: A/D basılı değilken direksiyonu çizgi sürücüsü verir.
+		if auto_line_enabled and _line_driver != null and absf(steer) < 0.05:
+			steer = _line_driver.compute_steer_input(self, all_cars, spline, dt)
+			auto_line_steering = true
 	elif ai_driver != null:
 		steer = ai_driver.compute_steer_input(self, all_cars, spline, dt)
 	steer_input = clampf(steer, -1.0, 1.0)

@@ -1587,6 +1587,18 @@ func update_display_settings(changes: Dictionary) -> void:
 	save_now()
 
 
+## Otomatik yarış çizgisi (yarışta L tuşu). Pencere ayarlarını yeniden uygulamadan kaydeder.
+func is_auto_racing_line_enabled() -> bool:
+	return bool(display_settings.get("auto_racing_line", false))
+
+
+func set_auto_racing_line(enabled: bool) -> void:
+	if is_auto_racing_line_enabled() == enabled:
+		return
+	display_settings["auto_racing_line"] = enabled
+	save_now()
+
+
 func apply_display_settings() -> void:
 	DisplayManager.apply_display_settings(display_settings, get_window())
 	if _fps_label != null:

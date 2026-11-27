@@ -158,6 +158,8 @@ var _driver_passive_label: Label
 var _driver_passive_tween: Tween
 var _telemetry: CarTelemetryPanel
 var _flash_box: VBoxContainer
+## Otomatik yarış çizgisi durum etiketi (sağ alt; yalnızca L ile değişince güncellenir).
+var _auto_line_label: Label
 var _lights_panel: PanelContainer
 var _light_bulbs: Array[Panel] = []
 var _pause_panel: Control
@@ -275,6 +277,31 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("pit_request") and _is_gp and race_state == RaceState.RACING and not get_tree().paused:
 		get_viewport().set_input_as_handled()
 		_toggle_player_pit()
+	elif event.is_action_pressed("auto_racing_line") and not event.is_echo() and not get_tree().paused \
+			and player != null and not player.has_finished:
+		get_viewport().set_input_as_handled()
+		_toggle_auto_line()
+
+
+## L tuşu: otomatik yarış çizgisini aç / kapat (ayar kayda yazılır, sonraki yarışlarda da geçerli).
+func _toggle_auto_line() -> void:
+	var enabled: bool = not player.auto_line_enabled
+	player.set_auto_line(enabled)
+	GameState.set_auto_racing_line(enabled)
+	_refresh_auto_line_label()
+	if _flash_box != null:
+		if enabled:
+			UiKit.flash_message(_flash_box, "OTOMATİK YARIŞ ÇİZGİSİ AÇIK", UiKit.COLOR_SUCCESS, 1.0)
+		else:
+			UiKit.flash_message(_flash_box, "OTOMATİK YARIŞ ÇİZGİSİ KAPALI", UiKit.COLOR_TEXT_DIM, 1.0)
+
+
+func _refresh_auto_line_label() -> void:
+	if _auto_line_label == null:
+		return
+	var enabled: bool = player != null and player.auto_line_enabled
+	_auto_line_label.text = "OTO ÇİZGİ: %s  [L]" % ("AÇIK" if enabled else "KAPALI")
+	_auto_line_label.add_theme_color_override("font_color", UiKit.COLOR_SUCCESS if enabled else UiKit.COLOR_TEXT_DIM)
 
 
 # ==============================================================================
@@ -378,6 +405,7 @@ func _create_grid() -> void:
 		if is_player_entry:
 			player = car
 			car.set_card_manager(card_manager)
+			car.set_auto_line(GameState.is_auto_racing_line_enabled())
 			car.pit_entry_started.connect(func(_c: F1Car) -> void: _pit_message_until = 0.0)
 			car.pit_stop_completed.connect(_on_player_pit_completed)
 			car.pit_box_started.connect(func(_c: F1Car, _d: float, _n: int) -> void: AudioManager.play_pit_wheelgun())
@@ -895,6 +923,20 @@ func _build_hud() -> void:
 	hint.offset_top = -34.0
 	hint.offset_bottom = -12.0
 	_hud_root.add_child(hint)
+
+	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
+	_auto_line_label = UiKit.make_label("", 13, UiKit.COLOR_TEXT_DIM, true)
+	_auto_line_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_auto_line_label.set_anchor(SIDE_LEFT, 1.0)
+	_auto_line_label.set_anchor(SIDE_RIGHT, 1.0)
+	_auto_line_label.set_anchor(SIDE_TOP, 1.0)
+	_auto_line_label.set_anchor(SIDE_BOTTOM, 1.0)
+	_auto_line_label.offset_left = -300.0
+	_auto_line_label.offset_right = -18.0
+	_auto_line_label.offset_top = -36.0
+	_auto_line_label.offset_bottom = -12.0
+	_hud_root.add_child(_auto_line_label)
+	_refresh_auto_line_label()
 
 	_build_skills_panel()
 

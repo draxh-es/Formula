@@ -18,6 +18,8 @@ const DEFAULTS: Dictionary = {
 	## ses-efekt: hız + ses efektleri bayrağı (düşük donanım / online için kapatılabilir) ve görsel stil.
 	"effects": true,
 	"speed_fx_style": 0,
+	## Otomatik yarış çizgisi (L tuşu): A/D basılı değilken oyuncu aracı yarış çizgisini izler.
+	"auto_racing_line": false,
 }
 
 
@@ -42,6 +44,7 @@ static func sanitize_settings(value: Variant) -> Dictionary:
 	result["effects"] = bool(source.get("effects", true)) if source.get("effects", true) is bool else true
 	var style_value: Variant = source.get("speed_fx_style", 0)
 	result["speed_fx_style"] = clampi(int(style_value), 0, 3) if (style_value is int or style_value is float) else 0
+	result["auto_racing_line"] = bool(source.get("auto_racing_line", false)) if source.get("auto_racing_line", false) is bool else false
 	return result
 
 
