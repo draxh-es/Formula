@@ -129,12 +129,29 @@ static var _shared: CarPhysics = null
 @export var lateral_accel: float = 24.0
 ## Tuş bırakılınca yatay hızın sönme ivmesi (m/sn²).
 @export var lateral_release_decel: float = 30.0
-## Düzlükte yatay hareket kaybı: kayıp = k · v_yatay²  (m/sn²). Küçük düzeltmeler ~bedava, zigzag pahalı.
-@export var lateral_loss_straight: float = 0.035
-## Virajda yatay hareket kaybı katsayısı (aynı formül, daha büyük).
-@export var lateral_loss_corner: float = 0.06
-## Bu normalize eğrilikte viraj kaybı tamamen devrede (arası doğrusal geçiş).
-@export var corner_curvature_full: float = 0.35
+@export_group("Yatay Sürtünme (Scrub)")
+## Yatay hareket lastikleri yana sürter (scrub): boyuna yavaşlatıcı ivme = k · v_yatay²  (m/sn²).
+## v_yatay, aracın GERÇEK yatay hızıdır: (lat - önceki_lat) · yarı_genişlik / dt (understeer kayması hariç;
+## kaymanın kendi kaybı understeer_scrub). Gaz ve fren ivmesinden ayrı, onlara eklenen bir sürtünme terimidir.
+## Düzlükteki k (k_düzlük).
+@export var scrub_k_straight: float = 0.04
+## Virajdaki k (k_viraj > k_düzlük): yanal yükteki lastik yana sürtünmeye daha çok hız kaybeder.
+@export var scrub_k_corner: float = 0.07
+## Pist merkez yarıçapı bu değerden büyükse düzlük sayılır (m).
+@export var scrub_straight_radius: float = 1000.0
+## Pist merkez yarıçapı bu değerden küçükse k_viraj tamamen devrede (m). Arası eğrilikte (1/R) doğrusal geçiş.
+@export var scrub_corner_radius: float = 250.0
+## Geçici hız tavanı: tavan = hedef · (1 - c · max(|v_yatay| - ölü_bölge, 0)). Otomatik gaz bu tavanı
+## hedefler; yatay hareket sürdükçe kaybı gazla geri dolduramaz (c, 1/(m/sn)).
+@export var scrub_cap_c: float = 0.006
+## Bu yatay hızın altındaki küçük düzeltmeler tavanı düşürmez (m/sn). Sürtünme terimi yine işler.
+@export var scrub_cap_deadzone: float = 1.0
+## Tavan hedef hızın bu oranının altına inmez.
+@export var scrub_cap_floor: float = 0.85
+
+@export_group("Hata Ayıklama")
+## Oyuncu aracında yatay sürtünme debug göstergesi (yatay hız, tick kaybı, hedef, tavan, gerçek hız).
+@export var debug_scrub_overlay: bool = true
 
 
 ## Paylaşılan ayar nesnesi (.tres varsa oradan, yoksa varsayılanlar).
@@ -382,15 +399,51 @@ func available_brake_decel(car: F1Car, decel: float, corner_scale: float, mech_g
 
 ## Otomatik pilot: hedef hızın altındaysa gaz, üstündeyse fren. Kısmi değerler hedefi aşmamak için.
 ##   accel_now: bu tick'te tam gazla elde edilecek ivme (m/sn²), brake_now: kullanılabilir fren (m/sn²).
-func fill_auto_controls(controls: CarControls, speed: float, target: float, top: float, accel_now: float, brake_now: float, dt: float) -> void:
+##   scrub_cap: yatay sürtünme tavanı (<= target). Hız tavan ile hedef arasındaysa gaz kesilir ama
+##   FREN YAPILMAZ: yatay hareket yüzünden otomatik fren devreye girmez, hız yalnızca sürtünmeyle düşer.
+func fill_auto_controls(controls: CarControls, speed: float, target: float, top: float, accel_now: float, brake_now: float, dt: float, scrub_cap: float = INF) -> void:
 	controls.throttle = 0.0
 	controls.brake = 0.0
+	var throttle_target: float = minf(target, scrub_cap)
 	if speed > target + 0.05:
 		# Azami hızın biraz üstü (koridor/DRS bitti): fren değil süzülme (step_longitudinal hava direnci).
 		if target < top - 0.5:
 			controls.brake = clampf((speed - target) / maxf(brake_now * dt, 0.0001), 0.0, 1.0)
-	elif speed < target:
-		controls.throttle = clampf((target - speed) / maxf(accel_now * dt, 0.0001), 0.0, 1.0)
+	elif speed < throttle_target:
+		controls.throttle = clampf((throttle_target - speed) / maxf(accel_now * dt, 0.0001), 0.0, 1.0)
+
+
+# ==============================================================================
+# YATAY SÜRTÜNME (SCRUB)
+# ==============================================================================
+## Gerçek yatay hız (m/sn): bir önceki tick'ten bu yana ölçülen konum farkı, understeer kayması çıkarılır.
+##   v = (lat - önceki_lat) · yarı_genişlik / dt - önceki_kayma_hızı
+## Normalize konum farkı kullanılır: pist genişliği değişince sahte yatay hız oluşmaz.
+## Bariyere dayanmış araç yerinden oynamadığı için ölçülen hız 0'dır (direksiyon basılı olsa bile).
+static func measure_lateral_speed(lat_now: float, lat_prev: float, usable: float, slide_prev: float, dt: float) -> float:
+	if dt <= 0.0:
+		return 0.0
+	return (lat_now - lat_prev) * usable / dt - slide_prev
+
+
+## Bu mesafedeki sürtünme katsayısı k: pist merkez yarıçapına göre k_düzlük → k_viraj (eğrilikte doğrusal).
+func scrub_coefficient(spline: TrackSpline, dist: float) -> float:
+	var kappa: float = absf(spline.get_signed_kappa_at(dist))
+	var kappa_straight: float = 1.0 / maxf(scrub_straight_radius, 1.0)
+	var kappa_corner: float = 1.0 / maxf(scrub_corner_radius, 1.0)
+	var blend: float = clampf((kappa - kappa_straight) / maxf(kappa_corner - kappa_straight, 0.000001), 0.0, 1.0)
+	return lerpf(scrub_k_straight, scrub_k_corner, blend)
+
+
+## Sürtünme ivmesi (m/sn², pozitif = yavaşlatır): k · v_yatay².
+func scrub_decel(k: float, lateral_speed: float) -> float:
+	return k * lateral_speed * lateral_speed
+
+
+## Geçici hız tavanı: hedef · (1 - c · max(|v_yatay| - ölü_bölge, 0)), en az hedef · taban.
+func scrub_speed_cap(target: float, lateral_speed: float) -> float:
+	var excess: float = maxf(absf(lateral_speed) - scrub_cap_deadzone, 0.0)
+	return target * clampf(1.0 - scrub_cap_c * excess, scrub_cap_floor, 1.0)
 
 
 ## "Yavaşla" tuşunun çalıştığı yer: şu an ve straight_check_distance ilerisi düz.
@@ -479,10 +532,9 @@ func step_longitudinal(car: F1Car, dt: float, top: float, accel_now: float, brak
 	if speed > top:
 		speed = maxf(top, speed - coast_decel * dt)
 
-	# Yatay hareket kaybı: k · v_yatay². k düzlükte küçük, virajda büyük (normalize eğriliğe göre geçiş).
-	var corner_blend: float = clampf(car.spline.get_curvature_at(car.distance_on_track) / maxf(corner_curvature_full, 0.001), 0.0, 1.0)
-	var loss_k: float = lerpf(lateral_loss_straight, lateral_loss_corner, corner_blend)
-	speed -= loss_k * car.lateral_velocity * car.lateral_velocity * dt
+	# Yatay sürtünme (scrub): k · v_yatay², bu tick'in başında F1Car._update_on_track'te hesaplandı.
+	# Gaz/fren teriminden bağımsız ayrı bir sürtünme; gaz açıkken bile net ivmeyi düşürür.
+	speed -= car.scrub_decel * dt
 	# Kayma sürtünmesi: understeer fazlasıyla orantılı, küçük.
 	speed -= understeer_scrub * car.understeer_excess * dt
 	match car.surface:

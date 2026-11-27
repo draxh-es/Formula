@@ -63,6 +63,10 @@
   (Çaylak/Amatör/Kulüp/Profesyonel/Elit): viraj limit payı 0.90→0.97 ve çizgi kullanımı %55→%100. Kariyer aşama 1→30 =
   0→1, lig Bronz→Şampiyon = 0→1, Gerçek GP lige göre; boss +0.10; grid girdisinde `ai_skill`. Tempo (skill_pace)
   aralıkları ayrıca aynen geçerli. Pist kalibrasyonu (`_simulate_lap`) da sürtünme çemberli fren kullanır.
+- **Yatay sürtünme (yatay-scrub dalı):** gerçek yatay hız (lat − önceki_lat)·yarı_genişlik/dt (understeer kayması hariç,
+  1 tick gecikmeli) → sürtünme ivmesi k·v² (k_düzlük 0.04 → k_viraj 0.07, pist merkez yarıçapı 1000→250 m) +
+  geçici tavan hedef·(1 − c·(|v|−1 m/sn)); hız tavanın üstündeyse gaz kesilir, fren YAPILMAZ. Alanlar `F1Car.scrub_*`,
+  katsayılar CarPhysics "Yatay Sürtünme" grubu. Debug göstergesi `ScrubDebugOverlay` (`debug_scrub_overlay` ile kapatılır).
 
 ## Test yöntemi
 - Derleme kontrolü:

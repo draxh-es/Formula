@@ -369,6 +369,19 @@ var _rumble_intensity: float = 0.0
 var _target_tick: int = 0
 var _cached_physics_target: float = -1.0
 
+# Yatay sürtünme (scrub) — her pist üstü tick'te _update_on_track başında hesaplanır.
+## Ölçülen gerçek yatay hız (m/sn, understeer kayması hariç).
+var scrub_lateral_speed: float = 0.0
+## Bu tick'teki sürtünme ivmesi (m/sn², k · v_yatay²).
+var scrub_decel: float = 0.0
+## Otomatik gazın bu tick'te hedeflediği geçici tavan (m/sn).
+var scrub_speed_cap: float = INF
+var _physics_tick: int = 0
+var _scrub_prev_tick: int = -10
+var _scrub_prev_lat: float = 0.0
+var _scrub_prev_slide: float = 0.0
+var _scrub_debug_overlay: Node = null
+
 # Görsel interpolasyon (fizik 60 Hz, ekran daha sık olabilir).
 ## Kameranın kullandığı, iki fizik tick'i arasında interpolasyonlu pist mesafesi / yatay konum.
 var visual_distance: float = 0.0
@@ -410,6 +423,10 @@ func setup(track_spline: TrackSpline, data: Dictionary, player_controlled: bool)
 	if is_player:
 		visual.apply_part_visual_tiers(GameState.equipped_parts)
 	visual.set_sparks_enabled(is_player)
+	# Yatay sürtünme debug göstergesi (CarPhysics.debug_scrub_overlay ile kapatılır).
+	if is_player and physics.debug_scrub_overlay and _scrub_debug_overlay == null:
+		_scrub_debug_overlay = ScrubDebugOverlay.new(self)
+		add_child(_scrub_debug_overlay)
 	_update_transform()
 
 
@@ -729,6 +746,7 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 	if spline == null:
 		return
 	var dt: float = minf(delta, 0.05)
+	_physics_tick += 1
 	# Kart etkileri: süreli buff'lar aynı sınırlandırılmış dt ile ilerler (duraklatma sonrası sıçrama yok).
 	if card_manager != null:
 		card_manager.update(dt)
@@ -1005,6 +1023,17 @@ func _update_on_track(dt: float) -> void:
 		target = minf(target, maxf(convoy, 0.0))
 	auto_target_speed = target
 
+	# Yatay sürtünme (scrub): gerçek yatay hız = bir önceki tick'in başından bu yana yatay yer değiştirme / dt
+	# (o tick'in direksiyon hareketi + araçlar arası temas itmesi; understeer kayması çıkarılır). 1 tick gecikmeli,
+	# deterministik. Önceki tick pist üstü değilse (pit, start bekleme, yerleştirme) ölçüm yok sayılır.
+	scrub_lateral_speed = 0.0
+	if _scrub_prev_tick == _physics_tick - 1:
+		scrub_lateral_speed = CarPhysics.measure_lateral_speed(lateral_pos, _scrub_prev_lat, get_usable_half_width(), _scrub_prev_slide, dt)
+	_scrub_prev_lat = lateral_pos
+	_scrub_prev_tick = _physics_tick
+	scrub_decel = physics.scrub_decel(physics.scrub_coefficient(spline, distance_on_track), scrub_lateral_speed)
+	scrub_speed_cap = physics.scrub_speed_cap(target, scrub_lateral_speed)
+
 	# Kontrol katmanı (otomatik pilot). Gaz: tam gaz ivmesi × yüzey çekişi.
 	var accel_bonus: float = 0.0
 	if is_in_slipstream:
@@ -1014,7 +1043,7 @@ func _update_on_track(dt: float) -> void:
 	var launch: float = BASE_LAUNCH_ACCEL * _part_accel_mult * get_modifier_multiplier("acceleration") * (1.0 + accel_bonus) * _card_accel_mult * _get_driver_accel_mult() * _tire_accel_mult
 	var accel_now: float = _accel_at(current_speed, top, launch) * physics.get_traction(surface)
 	var brake_now: float = physics.available_brake_decel(self, decel, corner_scale, mech_grip, aero)
-	physics.fill_auto_controls(controls, current_speed, target, top, accel_now, brake_now, dt)
+	physics.fill_auto_controls(controls, current_speed, target, top, accel_now, brake_now, dt, scrub_speed_cap)
 	# Oyuncu "Yavaşla" (S / ↓): yalnızca düzlükte ve otomatik fren devrede değilken. Virajda yok sayılır.
 	if controls.manual_slow and controls.brake < 0.01 and physics.is_straight(spline, distance_on_track):
 		controls.throttle = 0.0
@@ -1022,6 +1051,8 @@ func _update_on_track(dt: float) -> void:
 	is_braking = controls.brake > 0.02
 
 	physics.step_lateral(self, dt, corner_scale, mech_grip, aero)
+	# Bu tick'te konuma eklenen understeer kayma hızı (sonraki ölçümde direksiyon hareketinden ayrılır).
+	_scrub_prev_slide = slide_velocity
 	physics.step_longitudinal(self, dt, top, accel_now, brake_now, _card_kerb_loss_mult * _part_kerb_loss_mult * _drv_kerb_loss_mult)
 
 	if is_blocked and current_speed > _block_speed:
@@ -1102,6 +1133,10 @@ func _reset_turn_physics() -> void:
 	corner_limit_speed = INF
 	understeer_excess = 0.0
 	is_at_track_limit = false
+	scrub_lateral_speed = 0.0
+	scrub_decel = 0.0
+	scrub_speed_cap = INF
+	_scrub_prev_tick = -10
 	controls.reset()
 	surface = CarPhysics.Surface.ASPHALT
 	is_on_kerb = false
