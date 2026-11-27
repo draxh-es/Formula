@@ -76,6 +76,8 @@ var pending_race_config: Dictionary = {}
 var owned_crates: Dictionary = {"part_standard": 1, "driver_standard": 1}
 ## Ana menü açılışında gidilecek sekme (ör. yarış sonu "shop"); kullanıldıktan sonra temizlenir.
 var requested_menu_tab: String = ""
+## Oyun arayüzü: ilk açılıştaki "Nasıl İlerlerim" tanıtımı görüldü mü (kayda yazılır).
+var progress_intro_seen: bool = false
 ## Aşama 13: Yarış Modları ekranında açılacak alt görünüm ("season").
 var requested_race_modes_view: String = ""
 
@@ -119,6 +121,7 @@ func reset_to_defaults(emit_signals: bool = true) -> void:
 	last_track_id = ""
 	vip_level = 0
 	dev_mode_unlocked = false
+	progress_intro_seen = false
 	vip_last_claim_date = ""
 	coins = STARTING_COINS
 	diamonds = STARTING_DIAMONDS
@@ -1436,6 +1439,7 @@ func export_save_dictionary() -> Dictionary:
 		"last_track_id": last_track_id,
 		"vip_level": vip_level,
 		"dev_mode_unlocked": dev_mode_unlocked,
+		"progress_intro_seen": progress_intro_seen,
 		"vip_last_claim_date": vip_last_claim_date,
 		"coins": coins,
 		"diamonds": diamonds,
@@ -1470,6 +1474,7 @@ func apply_save_dictionary(data: Dictionary) -> void:
 	last_track_id = SaveManager.sanitize_string(data.get("last_track_id", ""), "")
 	vip_level = SaveManager.sanitize_int(data.get("vip_level", 0), 0, 0, GameConstants.MAX_VIP_LEVEL)
 	dev_mode_unlocked = SaveManager.sanitize_bool(data.get("dev_mode_unlocked", false), false)
+	progress_intro_seen = SaveManager.sanitize_bool(data.get("progress_intro_seen", false), false)
 	vip_last_claim_date = SaveManager.sanitize_string(data.get("vip_last_claim_date", ""), "")
 	coins = SaveManager.sanitize_int(data.get("coins", STARTING_COINS), STARTING_COINS, 0)
 	diamonds = SaveManager.sanitize_int(data.get("diamonds", STARTING_DIAMONDS), STARTING_DIAMONDS, 0)
@@ -1637,3 +1642,11 @@ func _ensure_input_actions() -> void:
 			var key_event: InputEventKey = InputEventKey.new()
 			key_event.physical_keycode = key_code as Key
 			InputMap.action_add_event(action_name, key_event)
+
+
+## Oyun arayüzü: "Nasıl İlerlerim" tanıtımı görüldü (ilk açılışta bir kez gösterilir).
+func mark_progress_intro_seen() -> void:
+	if progress_intro_seen:
+		return
+	progress_intro_seen = true
+	save_now()

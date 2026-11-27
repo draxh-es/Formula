@@ -33,8 +33,8 @@ func _attach_button_fx(button: BaseButton) -> void:
 	button.mouse_entered.connect(_on_hover.bind(button, true))
 	button.mouse_exited.connect(_on_hover.bind(button, false))
 	button.pressed.connect(_on_pressed.bind(button))
-	# Ölçek animasyonu yalnızca düz butonlarda (onay kutusu / anahtar sabit kalır).
-	if button is CheckBox or button is CheckButton:
+	# Ölçek animasyonu yalnızca düz butonlarda (onay kutusu / anahtar / sekme sabit kalır).
+	if button is CheckBox or button is CheckButton or button.has_meta("ui_tab"):
 		return
 	button.button_down.connect(_scale_to.bind(button, PRESS_SCALE, 0.05))
 	button.button_up.connect(func() -> void:
@@ -53,7 +53,7 @@ func _on_hover(button: BaseButton, entered: bool) -> void:
 		return
 	if entered:
 		AudioManager.play_ui_hover()
-	if button is CheckBox or button is CheckButton:
+	if button is CheckBox or button is CheckButton or button.has_meta("ui_tab"):
 		return
 	_scale_to(button, _hover_scale(button) if entered else 1.0, ANIM_TIME)
 
@@ -72,7 +72,7 @@ func _scale_to(control: Control, target: float, duration: float) -> void:
 	if not is_instance_valid(control) or not control.is_inside_tree():
 		return
 	control.pivot_offset = control.size * 0.5
-	var previous: Variant = control.get_meta("ui_fx_tween", null)
+	var previous: Variant = control.get_meta("ui_fx_tween") if control.has_meta("ui_fx_tween") else null
 	if previous is Tween and (previous as Tween).is_valid():
 		(previous as Tween).kill()
 	var tween: Tween = control.create_tween()
@@ -109,7 +109,7 @@ func enter_staggered(controls: Array, step: float = 0.04, duration: float = 0.2)
 func count_up(label: Label, from_value: int, to_value: int, duration: float = 0.6, prefix: String = "", suffix: String = "", tick_sound: bool = false) -> Tween:
 	if label == null:
 		return null
-	var previous: Variant = label.get_meta("ui_count_tween", null)
+	var previous: Variant = label.get_meta("ui_count_tween") if label.has_meta("ui_count_tween") else null
 	if previous is Tween and (previous as Tween).is_valid():
 		(previous as Tween).kill()
 	label.set_meta("ui_count_last_tick", -1)

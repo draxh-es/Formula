@@ -251,7 +251,7 @@ func _build_hud() -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	panel.add_child(vbox)
 
-	vbox.add_child(_make_label("PİST ÖNİZLEME  •  AŞAMA 2", 11, COLOR_TEXT_DIM, true))
+	vbox.add_child(_make_label("PİST REHBERİ", 11, COLOR_TEXT_DIM, true))
 
 	var selector: HBoxContainer = HBoxContainer.new()
 	selector.add_theme_constant_override("separation", 6)

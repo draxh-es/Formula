@@ -10,13 +10,13 @@ const MAIN_MENU_SCENE: String = "res://scenes/main.tscn"
 
 ## Test araçları: offset = oyuncuya göre başlangıç mesafesi (metre), pace = tempo çarpanı.
 const TEST_CARS: Array[Dictionary] = [
-	{"id": "test_1", "name": "Test Aracı 1", "short": "T01", "offset": 45.0, "lateral": -0.35, "pace": 0.97,
+	{"id": "test_1", "name": "Antrenman Aracı 1", "short": "A01", "offset": 45.0, "lateral": -0.35, "pace": 0.97,
 		"primary": Color(0.10, 0.35, 0.90), "secondary": Color(0.95, 0.95, 0.97), "helmet": Color(0.95, 0.95, 0.97)},
-	{"id": "test_2", "name": "Test Aracı 2", "short": "T02", "offset": 95.0, "lateral": 0.30, "pace": 0.98,
+	{"id": "test_2", "name": "Antrenman Aracı 2", "short": "A02", "offset": 95.0, "lateral": 0.30, "pace": 0.98,
 		"primary": Color(1.0, 0.50, 0.0), "secondary": Color(0.08, 0.09, 0.11), "helmet": Color(0.1, 0.1, 0.12)},
-	{"id": "test_3", "name": "Test Aracı 3", "short": "T03", "offset": 150.0, "lateral": 0.0, "pace": 0.96,
+	{"id": "test_3", "name": "Antrenman Aracı 3", "short": "A03", "offset": 150.0, "lateral": 0.0, "pace": 0.96,
 		"primary": Color(0.0, 0.42, 0.30), "secondary": Color(0.8, 0.95, 0.2), "helmet": Color(0.95, 0.95, 0.97)},
-	{"id": "test_4", "name": "Test Aracı 4 (Hızlı)", "short": "T04", "offset": -40.0, "lateral": 0.0, "pace": 1.025,
+	{"id": "test_4", "name": "Antrenman Aracı 4 (Hızlı)", "short": "A04", "offset": -40.0, "lateral": 0.0, "pace": 1.025,
 		"primary": Color(0.72, 0.74, 0.78), "secondary": Color(0.0, 0.82, 0.74), "helmet": Color(0.1, 0.1, 0.12)},
 ]
 
@@ -145,7 +145,7 @@ func _create_cars() -> void:
 	for entry: Dictionary in TEST_CARS:
 		var car: F1Car = F1Car.new()
 		add_child(car)
-		car.configure_identity(String(entry["id"]), String(entry["name"]), String(entry["short"]), "Test",
+		car.configure_identity(String(entry["id"]), String(entry["name"]), String(entry["short"]), "Antrenman",
 			entry["primary"], entry["secondary"], entry["helmet"])
 		car.setup(_spline, _track_data, false)
 		var driver: F1AIDriver = F1AIDriver.new(1.0, 1.0, 0.45, 0.35, float(entry["lateral"]) * 0.5, hash(String(entry["id"])))
@@ -208,7 +208,7 @@ func _build_hud() -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	panel.add_child(vbox)
 
-	vbox.add_child(UiKit.make_label("F1 SÜRÜŞ TESTİ  •  AŞAMA 3", 11, UiKit.COLOR_TEXT_DIM, true))
+	vbox.add_child(UiKit.make_label("SERBEST ANTRENMAN", 11, UiKit.COLOR_TEXT_DIM, true))
 	var lap_row: HBoxContainer = HBoxContainer.new()
 	lap_row.add_theme_constant_override("separation", 14)
 	_lap_label = UiKit.make_label("TUR 1", 26, UiKit.COLOR_TEXT, true)

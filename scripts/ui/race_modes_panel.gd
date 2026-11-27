@@ -119,14 +119,13 @@ func _rebuild_top() -> void:
 	_clear(_top_row)
 	var league: Dictionary = GameState.get_current_league()
 	var league_color: Color = league.get("color", UiKit.COLOR_TEXT)
-	var pace: Dictionary = LeagueManager.get_league_ai_pace_range(GameState.get_current_league_index())
 
 	var league_card: PanelContainer = _make_card(league_color)
 	var lv: VBoxContainer = league_card.get_child(0) as VBoxContainer
 	lv.add_child(UiKit.make_label("HIZLI LİG YARIŞI", 16, UiKit.COLOR_TEXT, true))
 	lv.add_child(UiKit.make_label("5 Tur • 8 Araç • Rastgele Pist", 12, UiKit.COLOR_TEXT_DIM))
 	lv.add_child(UiKit.make_label("%s Lig  •  %d Kupa  •  Ödül ×%.2f" % [String(league.get("name", "")), GameState.trophies, float(league.get("reward_multiplier", 1.0))], 13, league_color, true))
-	lv.add_child(UiKit.make_label("AI seviyesi: tempo %.3f – %.3f" % [float(pace["ai_pace_min"]), float(pace["ai_pace_max"])], 12, UiKit.COLOR_TEXT_DIM))
+	lv.add_child(UiKit.make_label("Rakipler: %s" % F1AIDriver.get_skill_level_name(F1AIDriver.skill_for_league(GameState.get_current_league_index())), 12, UiKit.COLOR_TEXT_DIM))
 	var filler: Control = Control.new()
 	filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lv.add_child(filler)
@@ -136,7 +135,7 @@ func _rebuild_top() -> void:
 	var gp_card: PanelContainer = _make_card(UiKit.COLOR_ACCENT)
 	var gv: VBoxContainer = gp_card.get_child(0) as VBoxContainer
 	gv.add_child(UiKit.make_label("GERÇEK GP MÜCADELESİ", 16, UiKit.COLOR_TEXT, true))
-	gv.add_child(UiKit.make_label("40–60 Tur • 22 Araç • Yumuşak/Orta/Sert Lastik Stratejisi & Pit Stop AKTİF • 5 Turda Bir Kart • 4x–6x Yüksek Gelir", 12, UiKit.COLOR_TEXT_DIM))
+	gv.add_child(UiKit.make_label("40–60 tur • 22 araç • lastik stratejisi ve pit stop • 5 turda bir kart • 4–6 kat ödül", 12, UiKit.COLOR_TEXT_DIM))
 	_add_gp_extras(gv)
 	var gp_filler: Control = Control.new()
 	gp_filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -273,8 +272,8 @@ func _rebuild_detail() -> void:
 	var player_pr: int = int(GameState.calculate_base_car_stats().get("total_pr", 0))
 	var recommended: int = int(stage["recommended_pr"])
 	info.add_child(UiKit.make_label("Önerilen PR: %d  (Senin PR: %d)" % [recommended, player_pr], 13, COLOR_DONE if player_pr >= recommended else COLOR_WARN, true))
-	info.add_child(UiKit.make_label("Geçiş Hedefi: %s  •  AI Temposu: %.3f – %.3f  •  Rastgele Pist (25 Pist)" % [
-		CareerDatabase.get_pass_text(stage), float(stage["ai_pace_min"]), float(stage["ai_pace_max"])], 12, UiKit.COLOR_TEXT_DIM))
+	info.add_child(UiKit.make_label("Geçiş hedefi: %s  •  Rakipler: %s  •  Rastgele pist" % [
+		CareerDatabase.get_pass_text(stage), F1AIDriver.get_skill_level_name(F1AIDriver.skill_for_career_stage(int(stage["stage"])))], 12, UiKit.COLOR_TEXT_DIM))
 	var reward_text: String = MissionDatabase.format_rewards(stage["first_clear_rewards"])
 	info.add_child(UiKit.make_label("İlk Geçiş Ödülü: %s%s" % [reward_text, "  (alındı)" if cleared else ""], 12, UiKit.COLOR_TEXT_DIM if cleared else UiKit.COLOR_PLAYER))
 	row.add_child(info)

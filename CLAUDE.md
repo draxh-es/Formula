@@ -142,7 +142,7 @@ Kullanıcı isteği: "arayüz oyun gibi hissettirmiyor" → A–F'nin hepsini **
 Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol `C:/...` biçiminde olmalı).
 
 **Plan ve durum:**
-- [~] **B — görsel dil (yarıda; yapılanlar commit edildi — 98ffeee):**
+- [x] **B — görsel dil (BİTTİ):** tema yazı tipi tür bazında (`theme.default_font` pencere temasında yetmiyor).
   - [x] `scripts/ui/game_theme.gd` (GameTheme): SystemFont Bahnschrift (kalın/başlık = FontVariation wght/wdth),
         `apply_button_style(button, Kind.PRIMARY/SECONDARY/GHOST/GOLD)` eğik (StyleBoxFlat.skew) F1 butonları,
         kök tema (kaydırma çubuğu, PopupMenu, ipucu, CheckBox, LineEdit).
@@ -162,20 +162,20 @@ Her faz ayrı commit. Her fazda pencereli ekran görüntüsüyle kontrol et (yol
         `apply_part_visual_tiers(GameState.equipped_parts)`. Kariyer bilgisi: `CareerDatabase.get_stage(n)` →
         title, chapter_name, is_boss, recommended_pr, pass_position, first_clear_rewards{coins,diamonds,crates}.
   - DURUM: kullanıcı "wait" dedi (2026-11-28) → B'nin UiKit adımı bitirilip durduruldu; devam için kullanıcı onayı bekle.
-- [ ] **A — temizlik** (main_menu yeniden yazılırken): "Aşama N Test", "Grid Testi", "PİST VERİTABANI … HAZIR",
+- [x] **A — temizlik (BİTTİ)** (main_menu yeniden yazılırken): "Aşama N Test", "Grid Testi", "PİST VERİTABANI … HAZIR",
       "AKTİF (AŞAMA N)", "F12: Geliştirici Paneli", Kontroller listesindeki F12 satırı kaldırılacak; Sürüş Testi →
       **"Serbest Antrenman"**, Pist önizleme → **"Pist Rehberi"** (Yarış Modları'nda ikincil buton olarak kalsın).
       `driver_database.gd:75` "(Aşama 12 GP stratejisinde…)" → "(GP lastik stratejisinde…)";
       `test_drive_scene.gd:211` "F1 SÜRÜŞ TESTİ • AŞAMA 3" → "SERBEST ANTRENMAN". Teknik metinler sadeleşecek
       (ör. race_modes "AI seviyesi: tempo 0.958–0.982" → "Rakipler: Çaylak").
-- [ ] **C — yeni ana ekran / gezinme:** sol "NAVİGASYON" paneli kalkar → üst barın altında yatay sekme çubuğu
+- [x] **C — yeni ana ekran / gezinme (BİTTİ; `CarShowcase`, `IconGlyph`, yeni main_menu.gd):** sol "NAVİGASYON" paneli kalkar → üst barın altında yatay sekme çubuğu
       (aktif sekme kırmızı alt çizgi; rozet sayaçları korunur: Mağaza ücretsiz kutu, Görevler, Ligler).
       Ana ekran: solda 3D dönen oyuncu aracı (CarDesignPanel'deki önizleme dünyasına bak), sağda büyük
       **"DEVAM ET — Kariyer Aşama N: ad"** kartı (ödül önizlemesi + Önerilen/Senin PR), altında Hızlı Lig / Gerçek GP;
       altta ikonlu kutucuklar (Garaj, Pilotlar, Mağaza, Görevler, Ligler, Tasarım) — ikonlar `_draw` ile çizilir.
       Para/elmas üst barda `UiFx.count_up` ile sayarak değişir; ekran değişiminde `UiFx.enter` + `play_ui_swipe`.
       "Oyundan Çık" ayarlar/ana ekran altında küçük.
-- [ ] **D — ilerleme rehberi:** `scripts/progression/progress_guide.gd` (ProgressGuide.get_next_goal() →
+- [x] **D — ilerleme rehberi (BİTTİ; `ProgressGuide`, `ProgressIntroOverlay`, `GameState.progress_intro_seen`):** `scripts/progression/progress_guide.gd` (ProgressGuide.get_next_goal() →
       {title, detail, button, screen/action}); öncelik: ücretsiz kutu → alınabilir görev → birleştirilebilir parça →
       PR önerilenin altında → kariyer yarışı. Üst barın altında "SIRADAKİ HEDEF" şeridi. İlk açılış 4 adımlık tanıtım
       (Yarış → Para/kutu → Parça birleştir → PR artar → Sonraki aşama); `GameState.tutorial_seen` kayda yazılır

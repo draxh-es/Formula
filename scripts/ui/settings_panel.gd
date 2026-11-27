@@ -32,8 +32,9 @@ func _ready() -> void:
 	_root.add_child(top)
 	top.add_child(_build_profile_card())
 	top.add_child(_build_controls_card())
-	_root.add_child(_build_dev_card())
 	_build_extra_sections()
+	# Geliştirici kodu kutusu en altta (oyuncuya dönük ayarlar önce).
+	_root.add_child(_build_dev_card())
 
 	EventBus.dev_mode_changed.connect(func(_unlocked: bool) -> void: _queue_refresh())
 	EventBus.drivers_updated.connect(_queue_refresh)
@@ -373,13 +374,14 @@ func _build_controls_card() -> Control:
 	var vbox: VBoxContainer = panel.get_child(0) as VBoxContainer
 	vbox.add_child(UiKit.make_label("KONTROL REHBERİ", 14, UiKit.COLOR_TEXT, true))
 	var rows: Array = [
-		["A / D  veya  ← / →", "Serbest yatay sürüş (-1.0 ↔ +1.0)"],
-		["TAB", "Tam sıralama (22 araç)"],
+		["A / D  veya  ← / →", "Sola / sağa sür (gaz ve fren otomatik)"],
+		["S  veya  ↓", "Yavaşla (yalnızca düzlükte)"],
+		["L", "Otomatik yarış çizgisi aç / kapa"],
+		["TAB", "Tam sıralama"],
 		["1 / 2 / 3", "Hızlı yetenek kartı seçimi"],
 		["R", "Kartları yenile (VIP)"],
-		["P", "GP: pit iste / iptal"],
+		["P", "Gerçek GP: pit iste / iptal"],
 		["ESC", "Duraklat / Menü"],
-		["F12", "Geliştirici Paneli"],
 	]
 	for entry: Variant in rows:
 		var pair: Array = entry
@@ -410,7 +412,7 @@ func _rebuild_dev_box() -> void:
 	for child: Node in _dev_box.get_children():
 		_dev_box.remove_child(child)
 		child.queue_free()
-	_dev_box.add_child(UiKit.make_label("GELİŞTİRİCİ MODU (DEVELOPER CODE)", 14, COLOR_DEV, true))
+	_dev_box.add_child(UiKit.make_label("GELİŞTİRİCİ KODU", 14, COLOR_DEV, true))
 	if not GameState.dev_mode_unlocked:
 		_dev_box.add_child(UiKit.make_label("Geliştirici kodunu girerek test/hile panelini açabilirsin.", 12, UiKit.COLOR_TEXT_DIM))
 		var row: HBoxContainer = HBoxContainer.new()

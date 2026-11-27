@@ -72,7 +72,7 @@ const DRIVERS: Array[Dictionary] = [
 		"primary_color": Color(0.86, 0.0, 0.0), "secondary_color": Color(1.0, 0.86, 0.0), "helmet_color": Color(0.85, 0.75, 0.15),
 		"all_stat_bonus": 0.022,
 		"special_name": "Lastik Fısıldayan",
-		"special_desc": "Lastik aşınmasını %18 azaltır (Aşama 12 GP stratejisinde büyük avantaj). Önünde 25 m içinde araç yokken temiz havada +%1.5 ekstra tempo.",
+		"special_desc": "Lastik aşınmasını %18 azaltır (GP lastik stratejisinde büyük avantaj). Önünde 25 m içinde araç yokken temiz havada +%1.5 ekstra tempo.",
 		"bonuses": {"tire_wear_mult": 0.82, "clean_air_add": 0.015},
 	},
 	{
