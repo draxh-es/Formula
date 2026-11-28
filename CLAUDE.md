@@ -248,3 +248,12 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   Klavye botu Gerçekçi savrulma: Monaco 3 spin (eski 3), Silverstone 0 (eski 0), Hungaroring 3 (eski 1).
   Öğretici bot 12/12. Geniş (tam genişlik) çizgi bu modelde de daha hızlı DEĞİL → kalan sebep pist geometrisi
   (virajlar kısa, keskin kırılmalar); çizgi ayarı mu 0.02 / weight_floor 0.03 korundu.
+- **ÖNEMLİ TEST NOTU:** `Engine.time_scale` Godot 4'te FİZİK adımını da ölçekler (3x → dt 0.05 sn). Hızlandırılmış testler
+  kaba fizikle çalışır; savrulma / sürüş ayarları **time_scale 1** (dt 1/60, gerçek oyun) ile doğrulanmalı
+  (`--fixed-fps 30` headless yine de gerçek zamandan hızlı koşar).
+- Savrulma tetikleyicisi düzeltildi (2026-11-28): eskiden eşik aşıldığında HER TICK sabit itki eklenirdi → 60 Hz gerçek
+  oyunda 3x testlere göre ~3 kat savrulma (Gerçekçi'de klavye botu Monaco 15 spin/3 tur!). Artık sarsıntı 0.05 sn süzgeçten
+  geçer, itki oran × dt (`CarOversteer.snap_gain_rate` 0.24). 1x ölçüm (klavye botu, 3 tur): yeni model Hafif Monaco 0 spin,
+  Gerçekçi Monaco 3 / Silverstone 0; 1x ve 3x artık yakın (3 vs 2).
+- 1x AI (8 araç, 3 tur): yeni model Monaco 66.9 sn (eski 67.3), Marina Bay 82.8 (84.4), Silverstone Elit 82.6 (83.7);
+  pist dışı eskiyle aynı aralıkta.

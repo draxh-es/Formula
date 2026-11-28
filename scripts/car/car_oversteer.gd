@@ -37,7 +37,10 @@ const SPIN_DECEL: Array[float] = [0.0, 15.0, 19.0]
 const MIN_SPEED: float = 25.0                 # m/sn (~90 km/s) altında savrulma tetiklenmez
 const SNAP_USAGE: float = 0.90                # tutuş kullanımı (yanal ivme / sınır) bu oranın üstünde
 const SNAP_JERK: float = 55.0                 # m/sn³ — bu yanal sarsıntının üstü itki üretir
-const SNAP_GAIN: float = 0.012                # (rad/sn) / (m/sn³)
+## İtki oranı (rad/sn²) / (m/sn³): eski tick başı 0.012 itkinin 0.05 sn adımdaki karşılığı (0.012 / 0.05).
+static var snap_gain_rate: float = 0.24
+## Sarsıntı süzgeç süresi (sn).
+const JERK_FILTER_TIME: float = 0.05
 const SNAP_MAX_IMPULSE: float = 1.4           # rad/sn, tek tick'te en fazla
 const GRASS_RATE: float = 1.6                 # rad/sn² (virajda çimde, yanal ivme 15 m/sn² iken)
 const GRASS_ENTRY_IMPULSE: float = 0.35       # rad/sn, çime giriş anı
@@ -73,6 +76,7 @@ var spin_started_flag: bool = false
 var _spin_dir: float = 0.0
 var _spin_turned: float = 0.0
 var _prev_kappa: float = 0.0
+var _jerk_f: float = 0.0
 var _prev_surface: int = 0
 var _was_in_contact: bool = false
 var _in_slide_event: bool = false
@@ -97,6 +101,7 @@ func reset() -> void:
 	_spin_dir = 0.0
 	_spin_turned = 0.0
 	_has_prev = false
+	_jerk_f = 0.0
 	_in_slide_event = false
 
 
@@ -136,11 +141,14 @@ func step(car: F1Car, dt: float, usage: float, risk_scale: float, mistake_rate: 
 		if speed > MIN_SPEED and scale > 0.0 and _has_prev:
 			# 1) Limitte sert direksiyon: yol eğriliğinin ani değişimi → arka kopar, burun yeni yöne döner.
 			if allow_snap and usage > SNAP_USAGE:
-				var jerk: float = (kappa - _prev_kappa) / maxf(dt, 0.0001) * speed * speed
-				var over: float = absf(jerk) - SNAP_JERK
+				# Sarsıntı kısa süzgeçten geçer ve itki bir ORAN olarak dt ile uygulanır → fizik adımından bağımsız
+				# (eskiden her tick sabit itki eklenirdi: 60 Hz'de 20 Hz'e göre 3 kat savrulma).
+				var jerk_raw: float = (kappa - _prev_kappa) / maxf(dt, 0.0001) * speed * speed
+				_jerk_f = lerpf(_jerk_f, jerk_raw, 1.0 - exp(-dt / JERK_FILTER_TIME))
+				var over: float = absf(_jerk_f) - SNAP_JERK
 				if over > 0.0:
 					var usage_factor: float = clampf((usage - SNAP_USAGE) / (1.0 - SNAP_USAGE), 0.0, 1.5)
-					slip_rate += signf(jerk) * minf(over * SNAP_GAIN * usage_factor, SNAP_MAX_IMPULSE) * scale
+					slip_rate += signf(_jerk_f) * minf(over * snap_gain_rate * usage_factor, SNAP_MAX_IMPULSE / 0.05) * scale * dt
 			# 2) Çim / kerb.
 			if car.surface == CarPhysics.Surface.GRASS:
 				if _prev_surface != CarPhysics.Surface.GRASS and corner_sign != 0.0:
