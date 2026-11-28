@@ -68,6 +68,8 @@ static var _shared: CarPhysics = null
 @export var min_corner_speed: float = 22.0
 ## Anlık yol eğriliği yumuşatma zaman sabiti (sn). Tick'ten tick'e titremeyi alır.
 @export var curvature_smoothing_time: float = 0.06
+## Gerçek yol eğriliği süzgeci (sn): lastik yanal kuvveti anında değil gecikmeyle kurar (gevşeme boyu).
+@export var actual_curvature_smoothing: float = 0.06
 
 @export_group("Otomatik Gaz / Fren")
 ## Temel fren ivmesi (m/sn², ~4.2 g). Pilot / parça / kart / lastik çarpanları F1Car'da uygulanır.
@@ -101,8 +103,8 @@ static var _shared: CarPhysics = null
 ## Dışa kayma ivmesi = fazla · kazanç. 1.0 = yalnızca taşınamayan yanal ivme; > 1 kayan ön lastiğin
 ## aracı ayrıca dışa ittiğini (kötü çizgi kararı → kerb / çim) temsil eder.
 @export var understeer_gain: float = 1.3
-## Kayma sırasında sürtünme hız kaybı = fazla · katsayı (m/sn²). Fren yerine geçmeyecek kadar küçük.
-@export var understeer_scrub: float = 0.08
+## Kayma sırasında sürtünme hız kaybı = fazla · katsayı (m/sn²). 0.5: limiti zorlamak bedava olmasın (2026-11-28, 0.08 idi).
+@export var understeer_scrub: float = 0.5
 ## Kayma bitince toparlanma: kalan boş tutuşun bu oranı kayma hızını sıfırlamaya harcanır.
 @export var slide_recovery_gain: float = 0.4
 ## Kayma sırasında (|kayma hızı| > slide_threshold) lastik tutuş çarpanı (kayma sürtünmesi).
@@ -139,6 +141,13 @@ static var _shared: CarPhysics = null
 @export var min_turn_radius: float = 9.0
 ## Direksiyon yardımı: A/D bırakınca yanal hızın sönme ivmesi (m/sn²) — yön modelinde daha yumuşak.
 @export var heading_release_decel: float = 20.0
+## Otomatik pilot tahmini (yalnız manuel oyuncu): ulaşılabilir en iyi yol (konumdan yarış çizgisine direksiyon sınırlarıyla). false: eski tahmin.
+@export var reachable_prediction: bool = true
+## Tahmindeki sürücünün dönüş ivmesi payı (gerçek sürücü tam kırmaz) ve bakış süresi (sn).
+@export var reach_accel_share: float = 0.8
+@export var reach_preview_time: float = 0.45
+## Yan yana araç kısıtının geçerli olduğu ileri mesafe (m).
+@export var side_block_window: float = 45.0
 @export_group("Yatay Sürtünme (Scrub)")
 ## Yatay hareket lastikleri yana sürter (scrub): boyuna yavaşlatıcı ivme = k · v_yatay²  (m/sn²).
 ## v_yatay, aracın GERÇEK yatay hızıdır: (lat - önceki_lat) · yarı_genişlik / dt (understeer kayması hariç;
@@ -334,9 +343,42 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	grips.resize(count + 1)
 	var last: int = 0
 	var kappa_now: float = 0.0
+
+	# Ulaşılabilir en iyi yol: araç şu anki konum + yanal hızından yarış çizgisine (AI: kendi planına), direksiyonun
+	# izin verdiği hızla (dönüş ivmesi + yön açısı sınırı) gider; yan yana araç varsa onun içinden geçemez.
+	# Dıştan gelen apex'e yay çizebilir (yüksek limit), içte sıkışan dar yayda kalır (erken fren).
+	# Oyuncu çizgiden UZAKLAŞAN direksiyon tutuyorsa (ör. içeriden sollama) eski tahmin: direksiyonu izle.
+	var reach_line: RacingLine = null
+	var follow_line: bool = false
+	if reachable_prediction and heading_model:
+		reach_line = RacingLine.get_for(spline)
+		# Yalnızca MANUEL oyuncu: AI ve oto çizgi kendi planını zaten yakından izler (eski plana geçiş tahmini
+		# ölçümle daha doğru); otomatik pilot oyuncunun nereye gideceğini bilmez → ulaşılabilir en iyi yol.
+		if plan == null and car.is_player:
+			var line_now: float = reach_line.get_lat_at(d0 + speed * 0.5) * usable
+			follow_line = not steering or signf(steer) == signf(line_now - n)
+	var side_lo: float = maxf(car.side_block_left, limit_neg)
+	var side_hi: float = minf(car.side_block_right, limit_pos)
+	var reach_accel: float = steer_accel(speed, agility, control) * reach_accel_share
+	var reach_cap: float = speed * sin(max_heading) * 0.85
+	var travelled: float = 0.0
+
 	for k: int in range(1, count + 2):
+		if follow_line:
+			for _s: int in range(substeps):
+				travelled += speed * h
+				var preview: float = speed * reach_preview_time
+				var aim_d: float = d0 + travelled + preview
+				var aim: float = (plan.get_planned_lat(aim_d) if plan != null else reach_line.get_lat_at(aim_d)) * usable
+				var lo: float = side_lo if travelled < side_block_window else limit_neg
+				var hi: float = side_hi if travelled < side_block_window else limit_pos
+				if lo < hi:
+					aim = clampf(aim, lo, hi)
+				var desired: float = clampf((aim - n) / maxf(reach_preview_time, 0.05), -reach_cap, reach_cap)
+				lat_v = move_toward(lat_v, desired, reach_accel * h)
+				n = clampf(n + lat_v * h, lo if lo < hi else limit_neg, hi if lo < hi else limit_pos)
 		# Tahmini yatay hareket (oturduysa ofset sabit, entegrasyon atlanır).
-		if not settled:
+		elif not settled:
 			for _s: int in range(substeps):
 				if steering and t < steer_hold_time:
 					if heading_model:
@@ -359,7 +401,7 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 		spline.get_fine_frame(d0 + float(k) * step, centers, rights, k)
 		# AI: tahmin kendi planına (yarış çizgisi) ~plan_blend_distance içinde geçer; oyuncu: direksiyon tahmini.
 		var predicted: float = n
-		if plan != null:
+		if plan != null and not follow_line:
 			var w: float = clampf(float(k) * step / plan_blend_distance, 0.0, 1.0)
 			predicted = clampf(lerpf(n, plan.get_planned_lat(d0 + float(k) * step) * usable, w), limit_neg, limit_pos)
 		lats[k] = predicted
@@ -415,6 +457,17 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	# Anlık yay eğriliği: üstel yumuşatma (sabit tick → deterministik).
 	var alpha: float = 1.0 - exp(-dt / maxf(curvature_smoothing_time, 0.001))
 	car.path_curvature = lerpf(car.path_curvature, kappa_now, alpha)
+	# F4 görseli: oyuncunun tahmini yolu (normalize lat) + hangi noktalar viraj limitli (sarı).
+	if car.is_player:
+		var points: int = mini(last + 1, lats.size())
+		car.predicted_lats.resize(points)
+		car.predicted_limited.resize(points)
+		for i: int in range(points):
+			car.predicted_lats[i] = lats[i] / usable
+			car.predicted_limited[i] = 1 if i > 0 and i <= last and v_limits[mini(i, last)] < top * 0.97 else 0
+		car.predicted_d0 = d0
+		car.predicted_step = step
+		car.predicted_follow_line = follow_line
 	return maxf(target, min_target_speed)
 
 
@@ -423,7 +476,7 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 func available_brake_decel(car: F1Car, decel: float, corner_scale: float, mech_grip: float, aero: float) -> float:
 	var grip: float = get_surface_grip(car.surface)
 	var a_max: float = max_lateral_accel(car.current_speed, grip, corner_scale, mech_grip, aero)
-	var usage: float = clampf(car.current_speed * car.current_speed * absf(car.path_curvature) / maxf(a_max, 0.1), 0.0, 1.0)
+	var usage: float = clampf(car.current_speed * car.current_speed * absf(grip_curvature(car)) / maxf(a_max, 0.1), 0.0, 1.0)
 	return decel * grip * maxf(sqrt(1.0 - usage * usage), combined_brake_floor)
 
 
@@ -507,6 +560,7 @@ func step_lateral(car: F1Car, dt: float, corner_scale: float, mech_grip: float, 
 	var agility: float = car.get_agility_mult()
 	var control: float = grass_lateral_control if car.surface == Surface.GRASS else 1.0
 	var steer: float = car.controls.steer
+	var prev_lat_v: float = car.lateral_velocity
 
 	# 1) Direksiyon.
 	if heading_model:
@@ -529,6 +583,15 @@ func step_lateral(car: F1Car, dt: float, corner_scale: float, mech_grip: float, 
 		var cap: float = lateral_speed_peak * 1.2 * agility
 		car.lateral_velocity = clampf(car.lateral_velocity, -cap, cap)
 
+	# 1b) GERÇEK yol eğriliği (aracın bu tick'teki hareketinden; tahminden bağımsız):
+	#     κ = κc / (1 + κc·n) − n'',  n'' = Δ(yanal hız)/dt / v²   (n metre, + sağ; κ + sola)
+	#     Lastik sınırı (understeer, viraj freni, savrulma) bunu yargılar; otomatik pilot hızı tahmine göre seçer.
+	var kc: float = car.spline.get_signed_kappa_at(car.distance_on_track)
+	var n_m: float = car.lateral_pos * car.get_usable_half_width()
+	var n_dd: float = (car.lateral_velocity - prev_lat_v) / maxf(dt, 0.0001) / maxf(speed * speed, 25.0)
+	var k_raw: float = kc / maxf(1.0 + kc * n_m, 0.25) - n_dd
+	car.actual_curvature = lerpf(car.actual_curvature, k_raw, 1.0 - exp(-dt / maxf(actual_curvature_smoothing, 0.001)))
+
 	# 2) Understeer: istenen yay için gereken yanal ivme lastiğin sınırını aşıyorsa
 	#    fazla = v² · |κ| - mu_etkin · g. Aracın gerçek yolu daha geniş bir yaydır; fark,
 	#    yayın dışına doğru (sola dönüşte sağa) bu kadar yanal ivme olarak ortaya çıkar.
@@ -538,10 +601,11 @@ func step_lateral(car: F1Car, dt: float, corner_scale: float, mech_grip: float, 
 	if absf(car.slide_velocity) > slide_threshold:
 		grip *= slide_grip_factor
 	var a_max: float = max_lateral_accel(speed, grip, corner_scale, mech_grip, aero)
-	var excess: float = speed * speed * absf(car.path_curvature) - a_max
+	var k_grip: float = grip_curvature(car)
+	var excess: float = speed * speed * absf(k_grip) - a_max
 	if excess > 0.0 and speed > min_corner_speed * sqrt(grip):
 		car.understeer_excess = excess
-		var outward: float = 1.0 if car.path_curvature > 0.0 else -1.0
+		var outward: float = 1.0 if k_grip > 0.0 else -1.0
 		car.slide_velocity += outward * excess * understeer_gain * dt
 	else:
 		car.understeer_excess = 0.0
@@ -604,3 +668,8 @@ func get_traction(surface: int) -> float:
 ## Yön modeli: tam direksiyonda yanal ivme (m/sn²) — çeviklik ve çim kontrolüyle; düşük hızda kilit (v² / R_min).
 func steer_accel(speed: float, agility: float, control: float) -> float:
 	return minf(lateral_accel * agility * control, maxf(speed * speed, 1.0) / maxf(min_turn_radius, 1.0))
+
+
+## Lastiğin yargıladığı yol eğriliği: yön modelinde aracın GERÇEK hareketi, eski modelde otomatik pilot tahmini.
+func grip_curvature(car: F1Car) -> float:
+	return car.actual_curvature if heading_model else car.path_curvature

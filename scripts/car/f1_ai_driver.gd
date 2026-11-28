@@ -265,8 +265,9 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 
 	# turn-physics: ön lastikler kayarken (understeer) yayı daha da daraltma — direksiyonu aç.
 	# Sola dönüşte (path_curvature > 0) iç taraf sol (-).
-	if car.understeer_excess > 0.0 and car.path_curvature != 0.0:
-		var inward: float = -1.0 if car.path_curvature > 0.0 else 1.0
+	var k_ai: float = phys.grip_curvature(car)
+	if car.understeer_excess > 0.0 and k_ai != 0.0:
+		var inward: float = -1.0 if k_ai > 0.0 else 1.0
 		if signf(steer) == inward:
 			steer *= 0.35
 

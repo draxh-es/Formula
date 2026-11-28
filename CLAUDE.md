@@ -259,3 +259,24 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   pist dışı eskiyle aynı aralıkta.
 - Son 1x ayar (klavye 8/12, snap 0.18; aç-kapa klavye botu, 3 tur): Hafif Monaco 0 spin; Gerçekçi Monaco 3, Silverstone 0,
   Hungaroring 5 spin (bot insan kadar yumuşak değil). 22 araç GP 1x: 22/22 bitirdi, spin 0.
+
+## GERÇEK YOL EĞRİLİĞİ + ULAŞILABİLİR YOL TAHMİNİ + F4 PİLOT YOLU (yon-surus, 2026-11-28)
+- **Kusur düzeltildi:** lastik sınırı (understeer, viraj fren gücü, savrulma, gövde duruşu, AI understeer düzeltmesi)
+  eskiden `car.path_curvature` kullanıyordu = otomatik pilotun TAHMİN ettiği yolun ilk noktası. Tahmin direksiyonu
+  bilmediği için oyuncu sert dönse de lastik kontrol edilmiyordu. Artık `F1Car.actual_curvature` (aracın gerçek
+  hareketinden: κc/(1+κc·n) − Δ(yanal hız)/dt/v², süzgeç `CarPhysics.actual_curvature_smoothing` 0.06 sn) →
+  `CarPhysics.grip_curvature(car)` (yön modelinde gerçek, eski modelde tahmin). `path_curvature` yalnız otomatik
+  pilot hedef hızı / corner_limit_speed içindir. understeer_scrub 0.08 → 0.5 (limiti zorlamak bedava değil).
+- **Ulaşılabilir en iyi yol** (`reachable_prediction`, yalnız MANUEL oyuncu): direksiyon yarış çizgisine doğruysa
+  ya da bırakılmışsa, tahmin aracın konumundan yarış çizgisine direksiyon sınırlarıyla (reach_accel_share 0.8,
+  reach_preview_time 0.45) giden yolu simüle eder → dıştan gelen daha az, içte kalan (yan yana araç: side_block_*,
+  7 m boyuna / 4.5 m yanal, 2.4 m pay, ilk 45 m) daha erken frenler. AI / oto çizgi eski plan tahmininde kalır
+  (ulaşılabilir AI'da Monaco pist dışı 13 → 55 idi).
+- **F4 Pilot Yolu** (`scripts/ui/predicted_path_view.gd`, input `pilot_path`): tahmini yol noktalı (MultiMesh küre);
+  yeşil serbest, sarı viraj limitli, gri = direksiyon tahmini. Veri `F1Car.predicted_*`.
+- 1x ölçüm (en iyi tur, 3 tur) developer → bu sürüm: solo oto çizgi Monaco 66.23→65.17, Silverstone 84.92→84.20,
+  Hungaroring 74.22→73.35, Monza 77.28→76.45, Suzuka 85.86→84.79 (hepsi daha hızlı). Elit AI 8 araç:
+  Monaco 65.32 (21 pist dışı) → 65.53 (3 pist dışı), Silverstone 83.35→83.73, Hungaroring 71.86→72.19,
+  Monza 75.81→75.73, Suzuka 84.81→84.78 (gürültü ±0.4). Önceki yon-surus ölçümleri (Monaco 64.5) açıktan gelen
+  bedava hızı içeriyordu. Manuel klavye botu (ulaşılabilir tahmin): Monaco 63.6, Silverstone 83.1, Hungaroring 71.7;
+  Gerçekçi savrulma Monaco 11 savrulma 0 spin, Silverstone 1 / 0.
