@@ -8,8 +8,8 @@ extends Control
 ## Sıralama kulesi, ışıklar / bayrak bandı / pit şeridi, GP strateji kutusu ve yetenek paneli RaceManager'da kalır
 ## (çalışan büyük dosya hedefli düzenlendi — bkz. Aşama 14 notu).
 
-## Vites üst hız sınırları (km/s) — 8 ileri vites, 362 km/s mutlak sınır.
-const GEAR_TOPS: Array[float] = [95.0, 135.0, 170.0, 205.0, 240.0, 275.0, 310.0, 362.0]
+## Vites üst hız sınırları (km/s) — 8 ileri vites; 8. vites 400 km/s (yumuşak hız sınırının güvenlik tavanı).
+const GEAR_TOPS: Array[float] = [95.0, 135.0, 170.0, 205.0, 240.0, 275.0, 310.0, 400.0]
 const LED_COUNT: int = 15
 const LED_START_RPM: float = 0.60
 const SHIFT_FLASH_RPM: float = 0.97

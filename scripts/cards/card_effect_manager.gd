@@ -7,12 +7,12 @@ extends RefCounted
 ## • Pasif kartlar _passive sözlüğünde toplanır; F1Car her karede get_combined_multipliers()
 ##   ile gerçekçi F1 tavanlarıyla sınırlandırılmış çarpanları okur.
 ##
-## GERÇEKÇİ F1 TAVANLARI: kart kaynaklı hız çarpanı en fazla 1.16x. F1Car ayrıca hava koridoru
-## ve DRS dahil toplam dinamik çarpanı 1.16x ve mutlak hızı 362 km/s ile sınırlar.
+## GERÇEKÇİ F1 TAVANLARI: kart kaynaklı hız çarpanı en fazla 1.30x (güvenlik). F1Car ayrıca hava koridoru
+## ve DRS dahil toplamı 360 km/s üstünde yumuşak sınırla (F1Car.soft_speed_cap) azaltır; güvenlik tavanı 400 km/s.
 
-const MAX_TOP_SPEED_MULT: float = 1.16
+const MAX_TOP_SPEED_MULT: float = 1.30
 const MAX_CORNER_SPEED_MULT: float = 1.14
-const MAX_ACCEL_MULT: float = 1.28
+const MAX_ACCEL_MULT: float = 1.40
 const MAX_LATE_BRAKING: float = 0.30
 const MAX_SLIPSTREAM_MULT: float = 2.0
 const MAX_OVERTAKE_DURATION_ADD: float = 2.5

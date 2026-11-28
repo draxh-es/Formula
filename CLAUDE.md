@@ -414,3 +414,19 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
 - Rakipler 3 turda aldıkları ERS şarjlarının hepsini kullandı; GP 22/22, öğretici 12/12.
 - ERS süresi (2026-11-29): 3.0–4.2 sn → 22 / 32 / 38 / 41 / 44 sn — bir şarjın kazancı aynı nadirlikte Temiz Hava
   Temposu kartının tur başına kazancına eşit (Silverstone: SIRADAN 0.87 / 0.74, EPİK 1.73 / 1.83, EFSANEVİ 2.90 / 2.87 sn).
+
+## HIZ TAVANI 360 + YUMUŞAK SINIR, KART DENGESİ BANDI, RAKİP PİLOT PASİFLERİ (denge-tavan dalı, 2026-11-29)
+- **Hız:** sert kesme kalktı. `F1Car.soft_speed_cap`: 360 km/s'ye kadar aynen, 360–380 fazlanın %50'si, 380 üstü %25'i,
+  güvenlik 400 (`SOFT_CAP_*`). Güvenlik çarpanları: `MAX_DYNAMIC_SPEED_MULT` 1.40, kart hız `MAX_TOP_SPEED_MULT` 1.30,
+  kart ivme `MAX_ACCEL_MULT` 1.40. Monza: kartsız en yüksek 306 km/s; Alçak Kanat + Temiz Hava + ERS → 365 km/s
+  (eskiden ~358'de kesilirdi). HUD 8. vites üstü 400; F3 analiz satırı "Yumuşak sınır (360+ km/s)".
+- **Kart dengesi (EFSANEVİ, tek araç, tur kazancı; Silverstone / Monza):** Apex 1.78 / 0.70, Alçak Kanat 1.53 / 1.82,
+  Kısa Vites 1.49 / 0.64 (ivme 0.095 → 0.32), Karbon Fren 1.52 / 0.68 (`CARD_EXIT_ACCEL_FACTOR` 1.0 → 2.6),
+  Hassas Direksiyon 1.64 / 1.05 (yeni viraj +0.8–3.5%), Lastik Yönetimi 1.60 / 0.59, Yarış Ritmi 1.07 / 0.80 (3. turda,
+  turla artar), Temiz Hava 2.18 / 1.63 (değerler ×0.75), ERS tek kullanım 2.17 / 2.63 (süre 17/25/29/32/34 sn).
+  Önce 0.3–2.9 sn arası; şimdi Silverstone'da her zaman çalışanlar 1.5–1.8 bandında. Monza düzlük pisti: viraj / fren
+  kartları doğal olarak küçük, hız kartları büyük. Koşullu trafik kartlarına dokunulmadı (mekanizmaları doğrulanmıştı).
+- **Rakip pilot pasifleri:** `RaceManager._ai_driver_stats(entry)` → nötr parçalar + `DriverDatabase` özel pasifleri
+  (yalnız `driver_*`; genel stat bonusu yok, tempo yine `skill_pace`). 8 araç Silverstone: Leclerc 31 çıkış ivmesi,
+  Piastri sollama ivmesi, Hülkenberg kalkış, Alonso / Gasly koridor. (`_notify_driver_passive` HUD bildirimi yalnız oyuncu.)
+- Regresyon: öğretici 12/12, GP 22/22, manuel Monaco 62.4, Elit AI (kartlı) Monaco 60.2 / 8 pist dışı.

@@ -17,8 +17,8 @@ extends Node3D
 ##
 ## AŞAMA 5 — YETENEK KARTLARI:
 ##   card_manager (yalnızca oyuncu) her karede güncellenir; çarpanları gerçekçi F1 tavanlarıyla
-##   uygulanır. Kart + hava koridoru + DRS toplam dinamik hız çarpanı en fazla 1.16x,
-##   mutlak azami hız 362 km/s'dir.
+##   uygulanır. Kart + hava koridoru + DRS toplamı 360 km/s üstünde yumuşak sınırla azalır (en fazla 400),
+##   yumuşak hız sınırı: 360 km/s üstü azalan getiri (SOFT_CAP_*), güvenlik tavanı 400 km/s.
 ##
 ## AŞAMA 6 — PARÇALAR:
 ##   Oyuncu aracı setup() içinde GameState.calculate_base_car_stats() (PartManager) çarpanlarını yükler:
@@ -30,8 +30,8 @@ extends Node3D
 ##   Pilotun genel bonusu + stat eklemeleri GameState tarafından _part_* çarpanlarına katılır.
 ##   Özel pasifler (driver_*): temiz hava temposu, start kalkışı, sollama sonrası ivme, bordür/temas,
 ##   koridor, Overtake süresi/beklemesi, lastik. Geç frenleme fren gücünü artırır; fren bölgesi
-##   bitince 1.2 sn viraj çıkışı ivmesi verir. Viraj çarpanı toplamı 1.18x, hız tavanı 362 km/s.
-##   Parça hızı kalibre azami hıza çarpılır; kart + DRS + koridor tavanı (1.16x / 362 km/s) aynen geçerlidir.
+##   bitince 1.2 sn viraj çıkışı ivmesi verir. Viraj çarpanı toplamı 1.18x, hız: 360 km/s üstü yumuşak sınır.
+##   Parça hızı kalibre azami hıza çarpılır; kart + DRS + koridor yumuşak sınırı (360 km/s üstü azalan getiri) aynen geçerlidir.
 ##
 ## TURN-PHYSICS (dönüş fiziği + yüzeyler):
 ##   Pist üstü hız ve yatay hareket CarPhysics'te (scripts/car/car_physics.gd, @export ayarlar).
@@ -102,8 +102,13 @@ const CONTACT_SPEED_LOSS: float = 0.22          # temas süresince saniyede hız
 const OVERTAKE_DETECT_MARGIN: float = 3.0       # sollama sayımı için önde/arkada kesinlik payı
 
 # Yetenek kartı tavanları ve hava durumu bayrakları (Aşama 5)
-const MAX_DYNAMIC_SPEED_MULT: float = 1.16     # kart + hava koridoru + DRS toplamı
-const ABSOLUTE_MAX_TOP_SPEED_KMH: float = 362.0
+const MAX_DYNAMIC_SPEED_MULT: float = 1.40     # kart + hava koridoru + DRS toplamı (güvenlik; asıl sınır yumuşak eğri)
+## YUMUŞAK HIZ SINIRI (2026-11-29): boostlar 360 km/s'ye kadar tam etkili; 360–380 fazlanın %50'si, 380 üstü %25'i;
+## güvenlik tavanı 400. Boost bitince araç hava direnciyle süzülerek normal hızına iner (fill_auto_controls).
+const SOFT_CAP_START_KMH: float = 360.0
+const SOFT_CAP_MID_KMH: float = 380.0
+const SOFT_CAP_HARD_KMH: float = 400.0
+const ABSOLUTE_MAX_TOP_SPEED_KMH: float = SOFT_CAP_HARD_KMH
 const CLEAN_AIR_RANGE: float = 25.0             # önünde bu mesafede araç yoksa "temiz hava"
 const CLOSE_FOLLOW_RANGE: float = 20.0          # önündeki araca bu mesafede "yakın takip"
 const AIR_LANE_LATERAL: float = 4.5             # "önünde" sayılması için yanal fark (m)
@@ -115,7 +120,7 @@ const TIMING_OFFSET: float = 400.0
 ## Parça + pilot (genel bonus) birleşik fizik çarpanlarının güvenlik sınırları (Aşama 6–7).
 ## GameState gerçekçi aralık üretir; bu sınırlar bozuk/elle girilmiş veriye karşı son korumadır.
 ## Sv.1 Sıradan + Bearman ≈ 0.972x düzlük (~306 km/s) … Sv.13 Efsanevi + Verstappen ≈ 1.09x (~343 km/s);
-## kart + DRS + koridor dahil mutlak tavan yine 362 km/s.
+## kart + DRS + koridor dahil: 360 km/s üstü yumuşak sınır (SOFT_CAP_*).
 const PART_LIMITS: Dictionary = {
 	"top_speed_mult": [0.95, 1.12],
 	"accel_mult": [0.92, 1.22],
@@ -136,7 +141,7 @@ const MAX_TOTAL_CORNER_MULT: float = 1.18
 const CORNER_EXIT_TIME: float = 1.2
 const CORNER_EXIT_ACCEL_FACTOR: float = 0.25
 ## Karbon Fren kartı: fren bölgesi bitince CORNER_EXIT_TIME boyunca çıkış ivmesi = kartın geç frenleme payı × bu.
-const CARD_EXIT_ACCEL_FACTOR: float = 1.0
+const CARD_EXIT_ACCEL_FACTOR: float = 2.6
 ## Pilot pasif bildirimlerinin (telemetri etiketi) en kısa tekrar aralığı.
 const DRIVER_PASSIVE_NOTIFY_INTERVAL: float = 6.0
 
@@ -888,9 +893,10 @@ func get_effective_top_speed() -> float:
 		bonus += SLIP_TOP_BONUS * slipstream_intensity * _card_slip_mult * _part_slip_mult * _drv_slip_mult
 	if is_overtake_mode:
 		bonus += OVERTAKE_TOP_BONUS * _part_ers_power_mult * get_modifier_multiplier("ers_power") * _card_drs_power_mult
-	# Gerçekçi F1 tavanı: kart + hava koridoru + DRS toplamı en fazla 1.16x, mutlak 362 km/s.
+	# Kart + hava koridoru + DRS toplamı (güvenlik tavanı MAX_DYNAMIC_SPEED_MULT), sonra yumuşak sınır:
+	# 360 km/s'ye kadar tam etkili, üstünde hava direnci gibi azalan getiri (soft_speed_cap).
 	var dynamic_mult: float = minf(_card_top_mult * (1.0 + bonus), MAX_DYNAMIC_SPEED_MULT)
-	top = minf(top * dynamic_mult, ABSOLUTE_MAX_TOP_SPEED_KMH / 3.6)
+	top = soft_speed_cap(top * dynamic_mult)
 	if is_on_kerb:
 		top *= 1.0 - (1.0 - KERB_SPEED_FACTOR) * _card_kerb_loss_mult * _part_kerb_loss_mult * _drv_kerb_loss_mult
 	return top
@@ -2146,3 +2152,18 @@ func get_tire_wear_rate_per_lap() -> float:
 	if attack_active:
 		rate *= ATTACK_TIRE_WEAR
 	return rate
+
+
+## Yumuşak hız sınırı (m/sn → m/sn): 360 km/s'ye kadar aynen; 360–380 fazlanın %50'si; 380 üstü %25'i; en fazla 400.
+static func soft_speed_cap(speed_mps: float) -> float:
+	var kmh: float = speed_mps * 3.6
+	if kmh <= SOFT_CAP_START_KMH:
+		return speed_mps
+	var over: float = kmh - SOFT_CAP_START_KMH
+	var mid_span: float = (SOFT_CAP_MID_KMH - SOFT_CAP_START_KMH) * 2.0   # 360→380'e ulaşmak için ham 40 km/s
+	var out: float
+	if over <= mid_span:
+		out = SOFT_CAP_START_KMH + over * 0.5
+	else:
+		out = SOFT_CAP_MID_KMH + (over - mid_span) * 0.25
+	return minf(out, SOFT_CAP_HARD_KMH) / 3.6

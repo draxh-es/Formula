@@ -214,7 +214,7 @@ const MAX_VIP_LEVEL: int = 3
 const DEV_MASTER_CODE: String = "F1DEV"
 
 ## 3 kademeli VIP (Aşama 9). Tüm bonuslar gerçekçi F1 sınırları içindedir:
-##   • stat_bonus: tüm temel araç statlarına oran (hız tavanı 362 km/s yine geçerlidir).
+##   • stat_bonus: tüm temel araç statlarına oran (hız: 360 km/s üstü yumuşak sınır).
 ##   • rarity_luck_bonus: YALNIZCA nispi çarpan (Epik+ oranı × (1 + şans)); pity/garanti YOK.
 ##   • extra_mission_slots / double_sponsor_missions: Aşama 10 görevleri okur.
 ##   • pit_speed_bonus: Aşama 12 GP pit stop süresini kısaltır.

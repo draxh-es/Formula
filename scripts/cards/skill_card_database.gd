@@ -4,7 +4,7 @@ extends RefCounted
 ##
 ## 16 kart, 5 nadirlik seviyesi (Sıradan, Nadir, Epik, Mitik, Efsanevi).
 ## Tüm değerler gerçek F1 fiziği içinde dengelenmiştir: kartlar üst üste binse bile
-## CardEffectManager toplam hız çarpanını ~1.16x ile sınırlar (düzlük + DRS + ERS ≈ 355–362 km/s).
+## Kart hız çarpanı en fazla 1.30x; düzlük + DRS + ERS 360 km/s üstünde yumuşak sınırla azalır (en fazla 400).
 ##
 ## Şablon alanları:
 ##   id, name, hud_label (HUD'da BÜYÜK HARF), short (rozet kısaltması), category,
@@ -50,8 +50,8 @@ const CARD_TEMPLATES: Array[Dictionary] = [
 			"speed": [0.055, 0.075, 0.095, 0.115, 0.135],
 			"accel": [0.12, 0.15, 0.18, 0.21, 0.24],
 			# Süre: bir şarjın toplam kazancı ≈ aynı nadirlikteki Temiz Hava Temposu kartının tur başına kazancı
-			# (Silverstone 1x ölçüm: SIRADAN 25 sn 0.87 / Temiz Hava 0.74, EPİK 38 sn 1.73 / 1.83, EFSANEVİ 44 sn 2.90 / 2.87).
-			"duration": [22.0, 32.0, 38.0, 41.0, 44.0],
+			# (2026-11-29 kart dengesi: Temiz Hava %25 zayıfladı → süreler ×0.77; ölçüm CLAUDE.md "KART DENGESİ BANDI").
+			"duration": [17.0, 25.0, 29.0, 32.0, 34.0],
 		},
 	},
 	{
@@ -81,7 +81,7 @@ const CARD_TEMPLATES: Array[Dictionary] = [
 		"short": "VİT",
 		"category": "passive",
 		"values": {
-			"acceleration": [0.025, 0.042, 0.060, 0.078, 0.095],
+			"acceleration": [0.085, 0.140, 0.200, 0.260, 0.320],
 		},
 	},
 	{
@@ -155,6 +155,7 @@ const CARD_TEMPLATES: Array[Dictionary] = [
 		"category": "passive",
 		"values": {
 			"lateral_agility": [0.04, 0.07, 0.10, 0.13, 0.16],
+			"corner_speed": [0.008, 0.014, 0.021, 0.028, 0.035],
 		},
 	},
 	{
@@ -174,7 +175,7 @@ const CARD_TEMPLATES: Array[Dictionary] = [
 		"short": "TMZ",
 		"category": "conditional",
 		"values": {
-			"clean_air_speed": [0.009, 0.015, 0.022, 0.028, 0.035],
+			"clean_air_speed": [0.007, 0.011, 0.016, 0.021, 0.026],
 		},
 	},
 	{
@@ -360,7 +361,7 @@ static func build_description(card_id: String, values: Dictionary) -> String:
 		"suspension_balance":
 			return "Kırmızı-beyaz bordürlere çıkıldığında hız kaybı -%s azalır." % format_percent(_v(values, "kerb_resistance"))
 		"precise_steering":
-			return "Sağa/sola serbest yatay hareket tepkisi +%s hızlanır." % format_percent(_v(values, "lateral_agility"))
+			return "Direksiyon tepkisi +%s, viraj hızı +%s." % [format_percent(_v(values, "lateral_agility")), format_percent(_v(values, "corner_speed"))]
 		"defense_stability":
 			return "Yan yana temaslarda hız kaybı -%s azalır." % format_percent(_v(values, "contact_resistance"))
 		"clean_air_pace":

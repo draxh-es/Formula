@@ -439,6 +439,9 @@ func _create_grid() -> void:
 		var accent: Variant = entry.get("accent_color", entry["secondary_color"])
 		car.visual.mat_accent.albedo_color = accent if accent is Color else entry["secondary_color"]
 		car.grid_position = int(entry["grid_position"])
+		if not is_player_entry:
+			# Rakip pilotun özel pasifleri (geç fren, temiz hava, start, sollama sonrası ivme...); parçalar nötr.
+			car.base_stats = _ai_driver_stats(entry)
 		car.setup(spline, track_data, is_player_entry)
 		if not is_player_entry:
 			car.set_ai_driver(F1AIDriver.from_grid_entry(entry))
@@ -2865,3 +2868,25 @@ func _update_ers_label() -> void:
 	_ers_label.visible = not text.is_empty()
 	if _ers_label.text != text:
 		_ers_label.text = text
+
+
+## Rakip araç statları: nötr parçalar + gerçek pilotun YALNIZ özel pasifleri (genel stat bonusu yok — tempo farkı
+## race_grid_data skill_pace ile). Pilot veritabanında yoksa nötr.
+func _ai_driver_stats(entry: Dictionary) -> Dictionary:
+	var stats: Dictionary = PartManager.get_neutral_car_stats()
+	var driver: Dictionary = DriverDatabase.find_by_short_name(String(entry.get("short_name", "")))
+	if driver.is_empty():
+		return stats
+	var b: Dictionary = DriverDatabase.get_driver_effective_bonuses(String(driver["id"]), 1)
+	stats["driver_id"] = String(driver["id"])
+	stats["driver_late_braking_bonus"] = float(b["late_braking_add"])
+	stats["driver_clean_air_add"] = float(b["clean_air_add"])
+	stats["driver_start_launch_mult"] = float(b["start_launch_mult"])
+	stats["driver_on_overtake_boost_pct"] = float(b["on_overtake_boost_pct"])
+	stats["driver_kerb_loss_mult"] = float(b["kerb_loss_mult"])
+	stats["driver_contact_loss_mult"] = float(b["contact_loss_mult"])
+	stats["driver_slipstream_mult_add"] = float(b["slipstream_mult_add"])
+	stats["driver_overtake_duration_add"] = float(b["overtake_duration_add"])
+	stats["driver_overtake_cooldown_mult"] = float(b["overtake_cooldown_mult"])
+	stats["driver_tire_wear_mult"] = float(b["tire_wear_mult"])
+	return stats

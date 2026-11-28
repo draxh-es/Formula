@@ -18,7 +18,7 @@ extends RefCounted
 ##   Sv.1 Sıradan tam set  ≈ 0.970x  (~306 km/s, arka sıra)
 ##   Sv.7 Epik tam set     ≈ 1.003x  (~316 km/s, orta-üst sıra)
 ##   Sv.13 Efsanevi tam set ≈ 1.055x (~332 km/s, şampiyonluk aracı)
-## F1Car ayrıca kart + DRS + hava koridoru dahil toplam dinamik hızı 1.16x ve mutlak 362 km/s ile sınırlar.
+## F1Car ayrıca kart + DRS + hava koridoru dahil toplam hızı 360 km/s üstünde yumuşak sınırla azaltır (en fazla 400).
 
 const MAIN_WEIGHT: float = 1.0
 const SECONDARY_WEIGHT: float = 0.5

@@ -38,7 +38,7 @@ static func build(car: F1Car) -> Dictionary:
 		_f("Kart", car._card_top_mult, ""),
 		_f("Süreli etki", car.get_modifier_multiplier("top_speed"), ""),
 		_f("Hava koridoru / DRS", 1.0 + dyn_bonus, "anlık"),
-		_f("Dinamik tavan 1.16x", dyn_capped / maxf(dyn_raw, 0.0001), "kart + koridor + DRS toplamı"),
+		_f("Yumuşak sınır (360+ km/s)", _soft_cap_factor(car, dyn_capped), "360 üstü azalan getiri"),
 		_f("Lastik", car._tire_top_mult, ""),
 		_f("Tempo (AI / oyuncu)", car.pace_multiplier, ""),
 	]))
@@ -183,3 +183,12 @@ static func _driver_passive_lines(car: F1Car) -> Array[String]:
 	if lines.is_empty():
 		lines.append("Özel pasif yok")
 	return lines
+
+
+## Yumuşak hız sınırının bu araçta hıza uyguladığı oran (1.0 = etkisiz).
+static func _soft_cap_factor(car: F1Car, dyn_mult: float) -> float:
+	var raw: float = car.get_effective_top_speed()
+	var top0: float = float(car._calibration.get("top_speed", F1Car.BASE_TOP_SPEED_KMH / 3.6))
+	var uncapped: float = top0 * car._part_top_mult * car._tire_top_mult * car._get_clean_air_mult() * car.pace_multiplier \
+			* car.get_modifier_multiplier("top_speed") * dyn_mult
+	return clampf(F1Car.soft_speed_cap(uncapped) / maxf(uncapped, 0.001), 0.0, 1.0) if raw > 0.0 else 1.0

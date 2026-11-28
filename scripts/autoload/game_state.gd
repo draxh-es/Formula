@@ -617,7 +617,7 @@ func calculate_stats_for_parts(parts: Dictionary, for_vip_level: int = -1, for_d
 	stats["driver_pr"] = driver_pr
 	stats["total_pr"] = parts_pr + driver_pr
 	stats["total_power_rating"] = parts_pr + driver_pr
-	# Tahmini düzlük: referans 315 km/s × birleşik çarpan (kart/DRS hariç; yarışta tavan 362 km/s).
+	# Tahmini düzlük: referans 315 km/s × birleşik çarpan (kart/DRS hariç; yarışta 360 km/s üstü yumuşak sınır).
 	stats["est_top_speed_kmh"] = snappedf(PartManager.REFERENCE_TOP_SPEED_KMH * float(stats["top_speed_mult"]), 0.1)
 	stats["top_speed_kmh"] = stats["est_top_speed_kmh"]
 	return stats
