@@ -220,3 +220,16 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   `tutorial_director`; GameState `mission_progress_enabled` (çalışma zamanı). F1Car: `tutorial_parked` (is_out_of_play,
   fizik yok, görünmez), `set_tutorial_parked`, `capture_state` / `restore_state`.
 - Test: bot öğreticiyi 12/12 bitiriyor (headless ~130 sn oyun süresi), kasıtlı hatada geri sarma çalışıyor.
+
+## ARAÇ ANALİZİ PANELİ (arac-analiz dalı, 2026-11-28) — oyun tasarımı aracı
+- Yarışta **F3** (`car_analysis` girdisi): `CarAnalysisPanel` (kendi CanvasLayer'ı, 4 Hz) ← `CarAnalysis.build(car)`
+  (scripts/car/car_analysis.gd). Fizikte kullanılan değerleri kaynaklarına ayırır: Parça × Pilot (genel bonus GameState'te
+  parça çarpanına katılır; `PartManager.calculate_car_stats` ile pilotsuz hâli ayrılır) × SINIR (PART_LIMITS kırpması) ×
+  Kart × Süreli etki × Lastik × temiz hava / tempo / koridor-DRS + dinamik tavan 1.16x / viraj tavanı 1.18x.
+  Oturum boyunca açık kalır (`CarAnalysisPanel.remember_visible`).
+- Ölçüm sonuçları (2026-11-28): pilotlar etkiliyor (Monza solo: Bearman 76.9 sn → Verstappen 73.9 sn); Sv.13 parçalarda
+  bile pilot bonusu sınıra takılmıyor. 12 pasif kart kendi statını değiştiriyor; Düşük Kanat −1.7 sn, Apex Ustası −1.4 sn,
+  Kısa Vites −0.5 sn. **Karbon Fren** fren gücünü +%16.5 artırıyor ama otomatik pilot turda yalnız ~2.4 sn (Monza) /
+  ~5.4 sn (Monaco) fren yaptığı için tur etkisi küçük (Monza ±0, Monaco −0.33 sn) → tasarım kararı bekliyor.
+  Tetiklemeli / koşullu kartlar (Sollama İvmesi, Yakın Takip, Yarış Ritmi) 8 araçlı yarışta devreye giriyor.
+  Kart + koridor + DRS kolayca 1.16x dinamik tavana çarpıyor (fazlası boşa gider).

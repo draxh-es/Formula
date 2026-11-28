@@ -118,6 +118,8 @@ var tutorial_mode: bool = false
 ## Öğretici: L (oto çizgi) ilgili derse kadar kilitli.
 var tutorial_lock_auto_line: bool = false
 var tutorial_director: Node = null
+## Oyun tasarımı aracı: Araç Analizi paneli (F3).
+var _analysis_panel: CarAnalysisPanel = null
 var _gp_box: PanelContainer
 var _tire_ring: PanelContainer
 var _tire_ring_label: Label
@@ -294,6 +296,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				or (tutorial_director != null and tutorial_director.call("is_blocking_pause")):
 			return
 		_set_paused(not get_tree().paused)
+	elif event.is_action_pressed("car_analysis") and not event.is_echo():
+		get_viewport().set_input_as_handled()
+		_toggle_analysis_panel()
 	elif event.is_action_pressed("pit_request") and _is_gp and race_state == RaceState.RACING and not get_tree().paused:
 		get_viewport().set_input_as_handled()
 		_toggle_player_pit()
@@ -958,7 +963,7 @@ func _build_hud() -> void:
 	hint_panel.offset_left = 14.0
 	hint_panel.offset_top = -12.0
 	hint_panel.offset_bottom = -12.0
-	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  S: Yavaşla  •  TAB: Sıralama  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
+	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
 	_hud_root.add_child(hint_panel)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
@@ -981,6 +986,9 @@ func _build_hud() -> void:
 	_refresh_auto_line_label()
 
 	_build_skills_panel()
+	# Araç Analizi paneli bu oturumda açık bırakıldıysa yeni yarışta da açık gelsin.
+	if CarAnalysisPanel.remember_visible:
+		_toggle_analysis_panel.call_deferred()
 
 	# Aşama 12: GP lastik & pit strateji kutusu (sol alt) + pit durum şeridi (üst orta).
 	if _is_gp:
@@ -2608,3 +2616,25 @@ func tutorial_flash(text: String, color: Color, duration: float = 1.3) -> void:
 
 func is_tutorial_racing() -> bool:
 	return race_state == RaceState.RACING
+
+
+# ==============================================================================
+# ARAÇ ANALİZİ PANELİ (oyun tasarımı aracı, F3)
+# ==============================================================================
+func _toggle_analysis_panel() -> void:
+	if _hud_root == null or player == null:
+		return
+	if _analysis_panel == null:
+		# Kendi katmanında: sıralama / HUD panellerinin üstünde çizilir.
+		var layer: CanvasLayer = CanvasLayer.new()
+		layer.layer = 8
+		add_child(layer)
+		_analysis_panel = CarAnalysisPanel.new()
+		_analysis_panel.position = Vector2(14.0, 96.0)
+		layer.add_child(_analysis_panel)
+		_analysis_panel.set_car(player)
+		_analysis_panel.visible = false
+	_analysis_panel.visible = not _analysis_panel.visible
+	CarAnalysisPanel.remember_visible = _analysis_panel.visible
+	if _analysis_panel.visible:
+		_analysis_panel.set_car(player)
