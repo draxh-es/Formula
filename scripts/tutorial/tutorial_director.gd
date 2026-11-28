@@ -26,18 +26,18 @@ const LESSONS: Array[Dictionary] = [
 	{"id": "auto", "title": "OTOMATİK GAZ VE FREN", "keys": "",
 		"text": "Hiçbir tuşa basma ve izle: araç virajdan önce kendiliğinden fren yapar, çıkışta yeniden gaz verir.",
 		"hint": ""},
-	{"id": "steer", "title": "DİREKSİYON", "keys": "A  /  D",
-		"text": "A ile sola, D ile sağa kayarsın. Yeşil şeride geç ve işaretlerin sonuna kadar orada kal.",
-		"hint": "Tuşa erkenden bas ve bırak: araç yana kayar, tuşu bırakınca o şeritte düz gider."},
+	{"id": "steer", "title": "DİREKSİYON: DÖN VE HİZALAN", "keys": "A  /  D",
+		"text": "A ile sola, D ile sağa DÖNERSİN: tuşu tuttukça araç döner ve yana gider. Bırakınca direksiyon yardımı aracı pist yönüne hizalar.",
+		"hint": "Kısa basışlarla dön: uzun basarsan araç fazla döner — karşı tuşa kısa bas ya da bırak, araç hizalanır."},
 	{"id": "line", "title": "YARIŞ ÇİZGİSİ: DIŞ – İÇ – DIŞ", "keys": "A  /  D",
-		"text": "Virajdan önce dışa, viraj ortasında içe (apex), çıkışta yine dışa. Sarı noktaları izle — geniş yay = daha hızlı viraj.",
-		"hint": "Noktalar biraz ileriyi gösterir: noktanın olduğu tarafa önceden kay."},
+		"text": "Virajdan önce dışa yönel, viraja erkenden içe dön ve apex'e (viraj ortasındaki iç nokta) değ, çıkışta tekrar dışa aç. Sarı noktaları izle.",
+		"hint": "Dönüşe noktalardan biraz önce başla: araç dönmek için zaman ister, geç kalırsan apex'i kaçırırsın."},
 	{"id": "kerb", "title": "KERB VE ÇİM", "keys": "A  /  D",
 		"text": "Kırmızı-beyaz kerb biraz yavaşlatır; çim çok yavaşlatır ve pist dışı sayılır. Mavi işarette kerbe dokun ama çime girme!",
-		"hint": "Kerb pistin hemen kenarındadır: işarete doğru yavaşça kay, kerbe değince tuşu bırak."},
+		"hint": "Kerbe doğru kısa bir dönüş yap, sonra tuşu bırak: araç hizalanınca kerbin üstünde düz gider."},
 	{"id": "slide", "title": "VİRAJDA KAYMA VE SAVRULMA", "keys": "A  /  D",
-		"text": "Virajda sert direksiyon kırarsan önce dışa kayarsın (understeer); limitte ani hareket arkayı koparır (savrulma, spin). Bu virajı yumuşak ve çime girmeden geç.",
-		"hint": "Virajda tuşlara kısa kısa bas; uzun ve ani basış aracı savurur."},
+		"text": "Virajda tuşu uzun ve sert tutarsan araç lastiklerin taşıyabileceğinden fazla döner: önce dışa kayar (understeer), limitte arka kopar (savrulma, spin). Bu virajı yumuşak dönerek ve çime girmeden geç.",
+		"hint": "Virajda tuşa kısa kısa bas, dönüşü bölerek yap; tek uzun basış aracı savurur."},
 	{"id": "slow", "title": "YAVAŞLA", "keys": "S",
 		"text": "Düzlükte S'ye basılı tut: araç yavaşlar (birinin arkasına geçmek için). Virajda S çalışmaz — virajda fren zaten otomatik.",
 		"hint": "Düz bir yerde S'yi en az 1 saniye basılı tut."},
@@ -164,13 +164,11 @@ func _setup_lesson() -> void:
 			var corner: Dictionary = _find_next_corner(d + 60.0)
 			_data["end_total"] = _player.total_distance + _ahead(d, float(corner["end"])) + 40.0
 		"steer":
-			var straight: float = _find_straight(d + 50.0, 260.0)
-			_data["zones"] = [
-				{"start": straight + 60.0, "end": straight + 130.0, "lat": -0.62},
-				{"start": straight + 170.0, "end": straight + 240.0, "lat": 0.62},
-			]
-			for zone: Dictionary in _data["zones"]:
-				_draw_zone(float(zone["start"]), float(zone["end"]), float(zone["lat"]), GREEN)
+			# Yön modeli: önce dönmeyi (D basılı → araç döner) ve hizalanmayı (bırak → düzelir) dene,
+			# sonra yeşil şeritler o anki konumdan itibaren çizilir.
+			_data["phase"] = 0
+			_data["zones"] = []
+			_data["deadline_total"] = _player.total_distance + 900.0
 		"line":
 			var corner: Dictionary = _find_next_corner(d + 120.0)
 			_data["corner"] = corner
@@ -219,14 +217,49 @@ func _update_lesson(dt: float) -> void:
 			if _player.total_distance >= float(_data["end_total"]):
 				_pass("Gördün mü? Fren ve gaz kendiliğinden.")
 		"steer":
+			var phase: int = int(_data.get("phase", 2))
+			if phase < 2:
+				if _player.is_on_grass:
+					_fail("Çime çıktın — tuşu daha kısa tut")
+					return
+				if _player.total_distance > float(_data["deadline_total"]):
+					_fail("Direksiyonu denemedin")
+					return
+				if phase == 0:
+					_status("D'yi basılı tut: araç sağa dönsün")
+					_set_progress(_player.lateral_velocity / 3.5)
+					if _player.lateral_velocity > 3.5:
+						_data["phase"] = 1
+						AudioManager.play_ui_tick()
+						_rm.tutorial_flash("✓ DÖNÜYORSUN", GREEN, 0.7)
+				else:
+					var pressing: bool = absf(Input.get_axis("move_left", "move_right")) > 0.05
+					_status("Şimdi tuşu BIRAK: araç pist yönüne hizalanır" if pressing or absf(_player.lateral_velocity) > 0.8 else "Hizalandı!")
+					_set_progress(1.0 - absf(_player.lateral_velocity) / 4.0)
+					if not pressing and absf(_player.lateral_velocity) < 0.8:
+						_data["phase"] = 2
+						AudioManager.play_ui_tick()
+						_rm.tutorial_flash("✓ HİZALANDI", GREEN, 0.7)
+						# Şeritler şimdiki konumdan itibaren: önce sol, sonra sağ.
+						var here: float = _player.distance_on_track
+						var straight: float = _find_straight(here + 40.0, 260.0)
+						_data["origin_d"] = here
+						_data["origin_total"] = _player.total_distance
+						_data["zones"] = [
+							{"start": straight + 50.0, "end": straight + 120.0, "lat": -0.62},
+							{"start": straight + 160.0, "end": straight + 230.0, "lat": 0.62},
+						]
+						for zone_entry: Dictionary in _data["zones"]:
+							_draw_zone(float(zone_entry["start"]), float(zone_entry["end"]), float(zone_entry["lat"]), GREEN)
+				return
 			var zones: Array = _data["zones"]
 			if _sub >= zones.size():
 				_pass("Direksiyon tamam!")
 				return
 			var zone: Dictionary = zones[_sub]
-			var rel_start: float = _ahead_from_checkpoint(float(zone["start"]))
-			var rel_end: float = _ahead_from_checkpoint(float(zone["end"]))
-			var travelled: float = _player.total_distance - float(_checkpoint["player"]["total_distance"])
+			var rel_start: float = _ahead(float(_data["origin_d"]), float(zone["start"]))
+			var rel_end: float = _ahead(float(_data["origin_d"]), float(zone["end"]))
+			var travelled: float = _player.total_distance - float(_data["origin_total"])
 			_status("Hedef: %s şerit  (%d / %d)" % ["SOL" if float(zone["lat"]) < 0.0 else "SAĞ", _sub + 1, zones.size()])
 			if travelled >= rel_start and travelled <= rel_end:
 				if absf(_player.lateral_pos - float(zone["lat"])) <= 0.28:
