@@ -412,3 +412,5 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   × `TIRE_WEAR_TO_GRIP` 0.10 ek viraj tutuşuna dönüşür (EFSANEVİ: +2.2 + 2.2 = +4.4%). Silverstone −0.93 → −1.60 sn.
   Panelde "Lastik aşınması" yalnız GP'de gösterilir.
 - Rakipler 3 turda aldıkları ERS şarjlarının hepsini kullandı; GP 22/22, öğretici 12/12.
+- ERS süresi (2026-11-29): 3.0–4.2 sn → 22 / 32 / 38 / 41 / 44 sn — bir şarjın kazancı aynı nadirlikte Temiz Hava
+  Temposu kartının tur başına kazancına eşit (Silverstone: SIRADAN 0.87 / 0.74, EPİK 1.73 / 1.83, EFSANEVİ 2.90 / 2.87 sn).

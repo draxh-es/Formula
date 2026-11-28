@@ -49,7 +49,9 @@ const CARD_TEMPLATES: Array[Dictionary] = [
 		"values": {
 			"speed": [0.055, 0.075, 0.095, 0.115, 0.135],
 			"accel": [0.12, 0.15, 0.18, 0.21, 0.24],
-			"duration": [3.0, 3.3, 3.6, 3.9, 4.2],
+			# Süre: bir şarjın toplam kazancı ≈ aynı nadirlikteki Temiz Hava Temposu kartının tur başına kazancı
+			# (Silverstone 1x ölçüm: SIRADAN 25 sn 0.87 / Temiz Hava 0.74, EPİK 38 sn 1.73 / 1.83, EFSANEVİ 44 sn 2.90 / 2.87).
+			"duration": [22.0, 32.0, 38.0, 41.0, 44.0],
 		},
 	},
 	{
