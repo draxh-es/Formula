@@ -7,6 +7,7 @@ extends RefCounted
 ## Kim doldurursa doldursun fizik kodu değişmez:
 ##   • Otomatik pilot (CarPhysics.fill_auto_controls): her tick gaz/freni hedef hıza göre doldurur.
 ##   • Oyuncu: steer (A/D, ←/→) + manual_slow ("Yavaşla", S / ↓ — yalnızca düzlükte etkili).
+##     + attack ("Atak", W / ↑ — geç fren, erken gaz; kalkışta tepki tuşu).
 ##   • AI: steer (F1AIDriver) — gaz/fren oyuncuyla aynı otomatik pilottan gelir.
 ##   • İleride online: ağdan gelen girdiler aynı alanlara yazılır.
 
@@ -18,6 +19,8 @@ var manual_slow: bool = false
 ## Yön modeli: true ise direksiyon nötrken yanal hız söndürülmez (AI / oto çizgi istediği yanal hızı korur).
 ## Oyuncu A/D bırakınca false → direksiyon yardımı aracı pist yönüne hizalar.
 var hold_lateral: bool = false
+## Oyuncu "Atak" tuşunu (W / ↑) basılı tutuyor: geç fren + erken gaz (limit payı %100), risk yüksek.
+var attack: bool = false
 
 
 func reset() -> void:
@@ -26,3 +29,4 @@ func reset() -> void:
 	steer = 0.0
 	manual_slow = false
 	hold_lateral = false
+	attack = false

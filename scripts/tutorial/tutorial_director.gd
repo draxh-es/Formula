@@ -21,11 +21,11 @@ const STRAIGHT_KAPPA: float = 0.0035
 
 ## Ders tanımları: id, başlık, metin, tuşlar, ipucu (3. başarısızlıktan sonra).
 const LESSONS: Array[Dictionary] = [
-	{"id": "start", "title": "START", "keys": "",
-		"text": "5 kırmızı ışık yanar, sönünce yarış başlar. Gazı sen basmazsın: araç kendiliğinden hızlanır."},
+	{"id": "start", "title": "START", "keys": "W  /  ↑",
+		"text": "5 kırmızı ışık yanar. Işıklar SÖNÜNCE W ya da ↑ tuşuna bas: ne kadar hızlı basarsan kalkış o kadar güçlü olur. Erken basarsan patinaj yaparsın; hiç basmazsan araç kısa süre sonra kendiliğinden kalkar."},
 	{"id": "auto", "title": "OTOMATİK GAZ VE FREN", "keys": "",
 		"text": "Hiçbir tuşa basma ve izle: araç virajdan önce kendiliğinden fren yapar, çıkışta yeniden gaz verir.",
-		"hint": ""},
+		"hint": "ATAK: W / ↑ basılıyken araç daha geç fren yapar ve erken gaz verir — daha hızlı, ama arka kayabilir."},
 	{"id": "steer", "title": "DİREKSİYON: DÖN VE HİZALAN", "keys": "A  /  D",
 		"text": "A ile sola, D ile sağa DÖNERSİN: tuşu tuttukça araç döner ve yana gider. Bırakınca direksiyon yardımı aracı pist yönüne hizalar.",
 		"hint": "Kısa basışlarla dön: uzun basarsan araç fazla döner — karşı tuşa kısa bas ya da bırak, araç hizalanır."},

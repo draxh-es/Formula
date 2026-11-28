@@ -319,3 +319,21 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   / 4 pist dışı, Silverstone 15 savrulma, spin 0.
 - Tur süreleri hedef sürelerin (`target_lap_time_sec`) ~%5 altında (kalibrasyon merkez çizgiye göre); istenirse
   kalibrasyon yarış çizgisine göre yapılabilir.
+
+## ATAK TUŞU + KALKIŞ TEPKİSİ (atak dalı, 2026-11-28)
+- Girdi `attack` = W / ↑ (`CarControls.attack`, `F1Car.attack_active` — oyuncu, pistte, kalkış bittikten sonra).
+- **Atak (basılı):** otomatik pilot limit payı `F1Car.ATTACK_MARGIN` 1.00 (normal: manuel 0.97, oto çizgi 0.94);
+  fren zarfı `ATTACK_BRAKE_ENVELOPE` 1.10 (otomatik pilot freni olduğundan güçlü varsayar → fren noktası ileri;
+  gerçek fren değişmez); savrulma riski oto çizgide de tam (AUTO_LINE_RISK yok sayılır); limitte erken gaz →
+  `CarOversteer` 5. tetikleyici (kullanım > attack_power_usage 0.80, gaz > %30 → arka kayar, oran attack_power_rate 3.0);
+  GP lastik aşınması ×`ATTACK_TIRE_WEAR` 1.35. HUD rozeti "ATAK" (turuncu), ipucu satırı "W: Atak".
+  1x ölçüm (oto çizgi, Gerçekçi, tüm tur basılı): Monaco 61.5 → 59.5, Silverstone 80.4 → 79.8 (12 savrulma),
+  Hungaroring 68.9 → 67.4 (3 savrulma); spin / pist dışı yok. Oran 6.0 / eşik 0.75 denendi: 12–24 savrulma, kazanç azalır.
+- **Kalkış tepkisi:** normal start'ta oyuncu aracı ışıklar sönünce Atak'a basılana kadar bekler (`_update_launch`);
+  tepki ≤ 0.15 sn → ilk 3 sn ivme +%15, 0.45 sn → +%0 (doğrusal); değerlendirme MÜKEMMEL ≤0.20 / İYİ ≤0.30 / ORTA ≤0.45 / YAVAŞ.
+  Basılmazsa 0.6 sn sonra bonussuz kalkış (OTOMATİK). Işıklar yanarken (ilk ışıktan sonra) basarsa ERKEN: 0.8 sn
+  gecikme + ×0.85 ivme 3 sn. Sinyal `F1Car.launch_result` → RaceManager flaş mesajı ("TEPKİ 0.200 sn — MÜKEMMEL KALKIŞ +13%").
+  Işık panelinde "IŞIKLAR SÖNÜNCE W / ↑". Kırmızı bayrak yeniden startında yok. AI: eski rastgele 0.05–0.22 sn, bonus yok.
+  Monza 8 araç (oyuncu grid 5), kalkıştan 4 sn sonra: 0.15 sn 52.8 m (P5), 0.25 → 41.8 m, 0.35 → 36.4 m (P6),
+  0.50 → 24.9 m, basmadı 21.9 m (P8), erken 6.2 m (P8).
+- Öğretici: start dersi metni + "W / ↑" tuşu, otomatik gaz-fren dersine Atak ipucu.

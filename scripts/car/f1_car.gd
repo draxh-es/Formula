@@ -208,6 +208,37 @@ const KEYBOARD_STEER_RATE: float = 7.5
 static var keyboard_rate_heading: float = 8.0
 static var keyboard_release_heading: float = 12.0
 const KEYBOARD_STEER_RELEASE: float = 12.0
+
+## ATAK (W / ↑ basılı): geç fren + erken gaz. Otomatik pilot limitin %100'üne gider, fren zarfını olduğundan
+## güçlü varsayar (fren noktası ileri kayar; gerçek fren gücü değişmez → fazla hızla girersen understeer),
+## limitte gaz arkayı kaydırabilir (CarOversteer), savrulma riski otomatik çizgide de tam, lastik daha çok aşınır.
+const ATTACK_MARGIN: float = 1.0
+const ATTACK_BRAKE_ENVELOPE: float = 1.10
+const ATTACK_TIRE_WEAR: float = 1.35
+## KALKIŞ TEPKİSİ: ışıklar sönünce oyuncu Atak'a basar; araç basınca kalkar. Tepki süresine göre ilk
+## LAUNCH_BONUS_TIME saniyede ek ivme: <= LAUNCH_BEST_REACTION → LAUNCH_BONUS_MAX, >= LAUNCH_ZERO_REACTION → 0.
+## Hiç basmazsa LAUNCH_AUTO_DELAY sonunda bonussuz kalkar. Işıklar yanarken basarsa erken kalkış: patinaj.
+const LAUNCH_AUTO_DELAY: float = 0.6
+const LAUNCH_BONUS_TIME: float = 3.0
+const LAUNCH_BONUS_MAX: float = 0.15
+const LAUNCH_BEST_REACTION: float = 0.15
+const LAUNCH_ZERO_REACTION: float = 0.45
+const JUMP_START_DELAY: float = 0.8
+const JUMP_START_MULT: float = 0.85
+## Oyuncunun kalkış tepkisi ölçüldü (tepki sn; erken kalkışta -1). rating: "MÜKEMMEL" / "İYİ" / "ORTA" / "YAVAŞ" /
+## "OTOMATİK" / "ERKEN".
+signal launch_result(car: F1Car, reaction: float, rating: String)
+## Bu tick'te Atak aktif (oyuncu W / ↑ basılı, pistte).
+var attack_active: bool = false
+## Kalkış tepkisi sistemi açık mı (normal start; kırmızı bayrak yeniden startında kapalı).
+var launch_reaction_enabled: bool = true
+var launch_reaction: float = -1.0
+var launch_rating: String = ""
+var _launch_waiting: bool = false
+var _launch_t: float = 0.0
+var _launch_mult: float = 1.0
+var jump_start: bool = false
+var _launch_end: float = 0.0
 var oversteer: CarOversteer = CarOversteer.new()
 var _manual_steer: float = 0.0
 
@@ -511,9 +542,45 @@ func _apply_driver_passives() -> void:
 
 ## Start kalkışı (Antonelli / Hülkenberg / Stroll / Lindblad): yarışın ilk saniyelerinde ek ivme.
 func _get_launch_mult() -> float:
+	var mult: float = 1.0
 	if _drv_launch_time > 0.0 and race_clock < _drv_launch_time:
-		return _drv_launch_mult
-	return 1.0
+		mult = _drv_launch_mult
+	# Oyuncu kalkış tepkisi bonusu (ya da erken kalkış patinajı).
+	if _launch_mult != 1.0 and race_clock < _launch_end:
+		mult *= _launch_mult
+	return mult
+
+
+## Kalkış tepkisi: ışıklar söndükten sonra Atak'a basılana kadar bekler; basınca tepki süresine göre bonus.
+func _update_launch(dt: float) -> void:
+	_launch_t += dt
+	var pressed: bool = input_enabled and InputMap.has_action("attack") and Input.is_action_pressed("attack")
+	if pressed:
+		_launch_waiting = false
+		_start_delay = 0.0
+		launch_reaction = _launch_t
+		var q: float = clampf((_launch_t - LAUNCH_BEST_REACTION) / (LAUNCH_ZERO_REACTION - LAUNCH_BEST_REACTION), 0.0, 1.0)
+		_launch_mult = 1.0 + LAUNCH_BONUS_MAX * (1.0 - q)
+		_launch_end = race_clock + LAUNCH_BONUS_TIME
+		if _launch_t <= 0.20:
+			launch_rating = "MÜKEMMEL"
+		elif _launch_t <= 0.30:
+			launch_rating = "İYİ"
+		elif _launch_t <= LAUNCH_ZERO_REACTION:
+			launch_rating = "ORTA"
+		else:
+			launch_rating = "YAVAŞ"
+		launch_result.emit(self, launch_reaction, launch_rating)
+	elif _launch_t >= LAUNCH_AUTO_DELAY:
+		_launch_waiting = false
+		_start_delay = 0.0
+		launch_rating = "OTOMATİK"
+		launch_result.emit(self, -1.0, launch_rating)
+
+
+## Atak'ta otomatik pilot fren zarfını olduğundan güçlü varsayar (daha geç fren noktası).
+func get_attack_brake_mult() -> float:
+	return ATTACK_BRAKE_ENVELOPE if attack_active else 1.0
 
 
 ## Hamilton "Lastik Fısıldayan": önünde 25 m içinde araç yokken temiz hava temposu (düzlük + viraj).
@@ -636,6 +703,20 @@ func start_race(reaction_delay: float = -1.0) -> void:
 	current_lap_time = 0.0
 	if reaction_delay >= 0.0:
 		_start_delay = reaction_delay
+	elif is_player and launch_reaction_enabled:
+		# Kalkış tepkisi: araç oyuncu Atak'a basınca kalkar (en geç LAUNCH_AUTO_DELAY sonra, bonussuz).
+		_launch_mult = 1.0
+		launch_reaction = -1.0
+		if jump_start:
+			_start_delay = JUMP_START_DELAY
+			_launch_mult = JUMP_START_MULT
+			_launch_end = JUMP_START_DELAY + LAUNCH_BONUS_TIME
+			launch_rating = "ERKEN"
+			launch_result.emit(self, -1.0, launch_rating)
+		else:
+			_launch_waiting = true
+			_launch_t = 0.0
+			_start_delay = LAUNCH_AUTO_DELAY
 	elif is_player:
 		_start_delay = 0.08
 	else:
@@ -879,6 +960,9 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 	controls.steer = steer_input
 	controls.manual_slow = is_player and not has_finished and input_enabled and not is_out_of_play() \
 		and InputMap.has_action("slow_down") and Input.is_action_pressed("slow_down")
+	controls.attack = is_player and not has_finished and input_enabled and not is_out_of_play() \
+		and InputMap.has_action("attack") and Input.is_action_pressed("attack")
+	attack_active = controls.attack and race_started and not _launch_waiting and _start_delay <= 0.0
 	if is_retired:
 		# Yarış dışı araç pist kenarına çekilip durur.
 		lateral_velocity = 0.0
@@ -896,6 +980,8 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 		if is_retired:
 			current_speed = maxf(current_speed - RETIRE_DECEL * dt, 0.0)
 			is_braking = current_speed > 0.0
+		elif _launch_waiting:
+			_update_launch(dt)
 		elif _start_delay > 0.0:
 			_start_delay -= dt
 		elif pit_state != PitState.ON_TRACK:
@@ -1195,7 +1281,7 @@ func _update_on_track(dt: float) -> void:
 	var risk: float = 1.0
 	var mistake_rate: float = 0.0
 	if is_player:
-		risk = CarOversteer.AUTO_LINE_RISK if auto_line_steering else 1.0
+		risk = CarOversteer.AUTO_LINE_RISK if auto_line_steering and not attack_active else 1.0
 	elif ai_driver != null:
 		mistake_rate = lerpf(CarOversteer.AI_MISTAKE_ROOKIE, CarOversteer.AI_MISTAKE_ELITE, ai_driver.driving_skill)
 	oversteer.step(self, dt, usage, risk, mistake_rate, tire_health if tire_wear_enabled else 100.0, is_player)
@@ -1242,6 +1328,8 @@ func get_target_margin() -> float:
 		# Dar sokak pistinde (duvarlar arası, kaçış alanı az) AI biraz daha temkinli.
 		var street_caution: float = 0.02 if spline != null and spline.is_street_circuit() else 0.0
 		return minf(ai_driver.corner_margin, physics.target_margin) - street_caution
+	if attack_active:
+		return ATTACK_MARGIN
 	if auto_line_steering:
 		return minf(AUTO_LINE_MARGIN, physics.target_margin)
 	return physics.target_margin
@@ -1326,6 +1414,8 @@ func _advance(dt: float) -> void:
 		var wear: float = move / track_length * (100.0 / maxf(_tire_base_life, 1.0)) * get_tire_wear_multiplier()
 		if is_on_kerb:
 			wear *= KERB_WEAR_FACTOR
+		if attack_active:
+			wear *= ATTACK_TIRE_WEAR
 		tire_health = maxf(tire_health - wear, 0.0)
 
 	while total_distance >= float(current_lap) * track_length:

@@ -28,6 +28,7 @@ var _speed_fill: StyleBoxFlat
 var _badge_slip: PanelContainer
 var _badge_overtake: PanelContainer
 var _badge_brake: PanelContainer
+var _badge_attack: PanelContainer
 var _badge_blocked: PanelContainer
 var _last_speed_text: String = ""
 var _overtake_label: Label
@@ -224,7 +225,7 @@ static func compute_proximity(player_car: F1Car, all_cars: Array[F1Car], spline:
 ##   1. satır: sarı vites | 15 devir LED'i | büyük hız + KM/H
 ##   2. satır: renk geçişli hız çubuğu (yeşil → sarı → kırmızı)
 ##   3. satır: OVERTAKE / DRS AÇIK / BEKLEME çubuğu
-##   4. satır: durum rozetleri (HAVA KORİDORU, OVERTAKE / DRS, FREN, BLOKLANDI)
+##   4. satır: durum rozetleri (HAVA KORİDORU, OVERTAKE / DRS, ATAK, FREN, BLOKLANDI)
 ## Alttaki tuş ipucu satırını kapatmaması için ekranın altından biraz yukarıda durur.
 func _build_cockpit() -> void:
 	var panel: PanelContainer = PanelContainer.new()
@@ -327,8 +328,9 @@ func _build_cockpit() -> void:
 	_badge_slip = UiKit.make_badge("HAVA KORİDORU")
 	_badge_overtake = UiKit.make_badge("OVERTAKE / DRS")
 	_badge_brake = UiKit.make_badge("FREN")
+	_badge_attack = UiKit.make_badge("ATAK")
 	_badge_blocked = UiKit.make_badge("BLOKLANDI")
-	for badge: PanelContainer in [_badge_slip, _badge_overtake, _badge_brake, _badge_blocked]:
+	for badge: PanelContainer in [_badge_slip, _badge_overtake, _badge_attack, _badge_brake, _badge_blocked]:
 		badges.add_child(badge)
 
 
@@ -373,6 +375,7 @@ func update_speed_display(car: F1Car) -> void:
 	UiKit.set_badge_active(_badge_slip, car.is_in_slipstream, UiKit.COLOR_SLIPSTREAM)
 	UiKit.set_badge_active(_badge_overtake, car.is_overtake_mode, UiKit.COLOR_OVERTAKE)
 	UiKit.set_badge_active(_badge_brake, car.is_braking, UiKit.COLOR_BRAKE)
+	UiKit.set_badge_active(_badge_attack, car.attack_active, UiKit.COLOR_BLOCKED)
 	UiKit.set_badge_active(_badge_blocked, car.is_blocked, UiKit.COLOR_BLOCKED)
 	_overtake_bar.value = car.get_overtake_bar_value()
 	var state: int = 0

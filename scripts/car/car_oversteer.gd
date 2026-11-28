@@ -45,6 +45,10 @@ const SNAP_MAX_IMPULSE: float = 1.4           # rad/sn, tek tick'te en fazla
 const GRASS_RATE: float = 1.6                 # rad/sn² (virajda çimde, yanal ivme 15 m/sn² iken)
 const GRASS_ENTRY_IMPULSE: float = 0.35       # rad/sn, çime giriş anı
 const KERB_RATE: float = 0.55                 # rad/sn² (limitte kerb'de)
+## Atak: limitte erken gaz arkayı kaydırır (güç savrulması). Kullanım bu oranın üstünde ve gaz > %30 iken,
+## oran × (kullanım fazlası) × gaz (rad/sn²).
+static var attack_power_usage: float = 0.80
+static var attack_power_rate: float = 3.0
 const CONTACT_IMPULSE: float = 0.55           # rad/sn (temas başlangıcı, 60 m/sn'de)
 const AI_MISTAKE_ROOKIE: float = 0.03         # 1/sn, limite yakınken (Çaylak)
 const AI_MISTAKE_ELITE: float = 0.004         # 1/sn, limite yakınken (Elit)
@@ -162,6 +166,10 @@ func step(car: F1Car, dt: float, usage: float, risk_scale: float, mistake_rate: 
 			if car.is_in_contact and not _was_in_contact:
 				var side: float = -1.0 if _rng.randf() < 0.5 else 1.0
 				slip_rate += side * CONTACT_IMPULSE * clampf(speed / 60.0, 0.3, 1.3) * _rng.randf_range(0.5, 1.0) * IMPULSE_SCALE[m]
+			# 5) Atak: limitte erken gaz → arka kayar (burun içe döner), kerb itkisiyle aynı yönde.
+			if car.attack_active and car.controls.throttle > 0.3 and usage > attack_power_usage and corner_sign != 0.0:
+				var over_use: float = clampf((usage - attack_power_usage) / (1.0 - attack_power_usage), 0.0, 1.5)
+				slip_rate += corner_sign * attack_power_rate * over_use * car.controls.throttle * scale * dt
 			# 4) AI hatası (limitte).
 			if mistake_rate > 0.0 and usage > AI_MISTAKE_USAGE and corner_sign != 0.0:
 				if _rng.randf() < mistake_rate * dt:

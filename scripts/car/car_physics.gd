@@ -334,7 +334,7 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 
 	# Limit payı: oyuncu target_margin; AI sürücü becerisine göre (Çaylak daha temkinli).
 	var margin: float = car.get_target_margin()
-	var brake_env: float = decel * envelope_brake_factor
+	var brake_env: float = decel * envelope_brake_factor * car.get_attack_brake_mult()
 	# Ne kadar ileri bakılmalı: kabaca şimdiki hız + 15 m/sn'den, sürtünme çemberinin bıraktığı
 	# ortalama frenle (~%60) durulabilecek mesafe. Daha ötesi bu tick'in hedefini değiştiremez.
 	var reach_speed: float = minf(top, car.current_speed + 15.0)

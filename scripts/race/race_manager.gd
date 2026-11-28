@@ -298,6 +298,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				or (tutorial_director != null and tutorial_director.call("is_blocking_pause")):
 			return
 		_set_paused(not get_tree().paused)
+	elif event.is_action_pressed("attack") and not event.is_echo() and race_state == RaceState.LIGHTS and not _restart_lights \
+			and _lights_lit >= 1 and player != null and player.launch_reaction_enabled and not player.jump_start:
+		# Işıklar sönmeden Atak: erken kalkış (patinaj, geç ve zayıf kalkış).
+		player.jump_start = true
+		UiKit.flash_message(_flash_box, "ERKEN BASTIN!", UiKit.COLOR_BRAKE, 1.0)
 	elif event.is_action_pressed("pilot_path") and not event.is_echo():
 		get_viewport().set_input_as_handled()
 		_toggle_path_view()
@@ -443,6 +448,7 @@ func _create_grid() -> void:
 			car.overtake_completed.connect(_on_player_overtake)
 			car.overtake_mode_triggered.connect(_on_player_overtake_mode)
 			car.driver_passive_triggered.connect(_on_driver_passive_triggered)
+			car.launch_result.connect(_on_player_launch)
 		cars.append(car)
 
 
@@ -968,7 +974,7 @@ func _build_hud() -> void:
 	hint_panel.offset_left = 14.0
 	hint_panel.offset_top = -12.0
 	hint_panel.offset_bottom = -12.0
-	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  F4: Pilot Yolu  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
+	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  W: Atak  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  F4: Pilot Yolu  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
 	_hud_root.add_child(hint_panel)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
@@ -1131,12 +1137,20 @@ func _build_lights_panel() -> void:
 	_lights_panel.offset_left = -150.0
 	_lights_panel.offset_right = 150.0
 	_lights_panel.offset_top = 18.0
-	_lights_panel.offset_bottom = 90.0
+	_lights_panel.offset_bottom = 112.0
 	_lights_panel.add_theme_stylebox_override("panel", UiKit.make_style(Color(0.03, 0.03, 0.04, 0.92), 10, UiKit.COLOR_BORDER, 1, 14, 12))
 	var row: HBoxContainer = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 14)
-	_lights_panel.add_child(row)
+	var lights_box: VBoxContainer = VBoxContainer.new()
+	lights_box.add_theme_constant_override("separation", 6)
+	lights_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lights_panel.add_child(lights_box)
+	lights_box.add_child(row)
+	# Kalkış tepkisi: ışıklar sönünce Atak (erken basma = patinaj).
+	var launch_hint: Label = UiKit.make_label("IŞIKLAR SÖNÜNCE  W / ↑", 12, UiKit.COLOR_TEXT_DIM, true)
+	launch_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lights_box.add_child(launch_hint)
 	for i: int in range(5):
 		var bulb: Panel = Panel.new()
 		bulb.custom_minimum_size = Vector2(40.0, 40.0)
@@ -2658,3 +2672,22 @@ func _toggle_path_view() -> void:
 	_path_view.visible = not _path_view.visible
 	if _flash_box != null:
 		UiKit.flash_message(_flash_box, "PİLOT YOLU AÇIK" if _path_view.visible else "PİLOT YOLU KAPALI", UiKit.COLOR_SUCCESS if _path_view.visible else UiKit.COLOR_TEXT_DIM, 0.8)
+
+
+## Kalkış tepkisi sonucu (oyuncu): tepki süresi + değerlendirme.
+func _on_player_launch(_car: F1Car, reaction: float, rating: String) -> void:
+	match rating:
+		"ERKEN":
+			UiKit.flash_message(_flash_box, "ERKEN KALKIŞ — PATİNAJ!", UiKit.COLOR_BRAKE, 1.6)
+		"OTOMATİK":
+			UiKit.flash_message(_flash_box, "OTOMATİK KALKIŞ — ışıklar sönünce W / ↑ bas", UiKit.COLOR_TEXT_DIM, 1.6)
+		_:
+			var color: Color = UiKit.COLOR_SUCCESS
+			if rating == "İYİ":
+				color = UiKit.COLOR_OVERTAKE
+			elif rating == "ORTA":
+				color = UiKit.COLOR_BLOCKED
+			elif rating == "YAVAŞ":
+				color = UiKit.COLOR_TEXT_DIM
+			var bonus: int = roundi((player._launch_mult - 1.0) * 100.0) if player != null else 0
+			UiKit.flash_message(_flash_box, "TEPKİ %.3f sn — %s KALKIŞ%s" % [reaction, rating, "  +%d%%" % bonus if bonus > 0 else ""], color, 1.8)
