@@ -345,3 +345,16 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
 - **Hafif direksiyon yardımı** (ayar Kapalı / Hafif / Tam): tuş bırakılınca araç pist yönü yerine yakındaki ideal
   çizgiye hizalanır; Tam = L (otomatik çizgi).
 - **Klavye direksiyonunu yumuşatma:** kısa basış küçük, uzun basış tam dönüş (ince düzeltme kolaylaşsın).
+
+## ATAK DENGESİ + YUMUŞAK KLAVYE DİREKSİYONU (atak-denge dalı = atak + bu, 2026-11-28)
+- Paylar: manuel `CarPhysics.target_margin` 0.97 → 0.98; Atak `F1Car.ATTACK_MARGIN` 1.00 → 1.02 (sınırın biraz ötesi);
+  oto çizgi 0.94 ve AI (min(corner_margin, target_margin) → Elit 0.97) değişmedi.
+- Yumuşak klavye direksiyonu (`F1Car.keyboard_soft_steer`, yön modelinde): direksiyon tuşa basma süresiyle orantılı —
+  ilk 0.06 sn %25 (anında tepki), sonra doğrusal, `key_soft_full` 0.40 sn'de tam; bırakınca 12/sn söner; yön değişince
+  süre sıfırlanır. `keyboard_soft_curve(hold)`.
+- 1x ölçüm (en iyi tur, 3 tur): manuel klavye botu Hafif Monaco 62.7 (önce 63.5, 3 pist dışı), Silverstone 82.9,
+  Hungaroring 70.5; Gerçekçi Monaco 62.8 / 8 savrulma (önce 64.4 / 29 savrulma / 4 pist dışı).
+  Manuel + Atak (Gerçekçi): Monaco 63.8 / 38 savrulma / 1 spin / 8 pist dışı (Atak'sızdan YAVAŞ), Silverstone 82.7 / 22,
+  Hungaroring 70.2 / 28 → manuelde Atak gerçek risk. Oto çizgi + Atak (Gerçekçi): Monaco 59.0 / 3 savrulma,
+  Silverstone 79.6 / 12, Hungaroring 67.1 / 3 → oto çizgide Atak hâlâ neredeyse risksiz (tahmin isabetli).
+  Öğretici bot 12/12 geri sarmasız (yumuşak direksiyon bot taşmasını da düzeltti).

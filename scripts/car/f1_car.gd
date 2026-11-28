@@ -208,11 +208,20 @@ const KEYBOARD_STEER_RATE: float = 7.5
 static var keyboard_rate_heading: float = 8.0
 static var keyboard_release_heading: float = 12.0
 const KEYBOARD_STEER_RELEASE: float = 12.0
+## Yön modeli yumuşak klavye direksiyonu: basma süresiyle orantılı. İlk KEY_SOFT_T0 sn içinde KEY_SOFT_START
+## (anında tepki), sonra doğrusal olarak key_soft_full sn sonunda tam kırma. Bırakınca keyboard_release_heading ile söner.
+static var keyboard_soft_steer: bool = true
+const KEY_SOFT_T0: float = 0.06
+const KEY_SOFT_START: float = 0.25
+static var key_soft_full: float = 0.40
+const KEY_SOFT_FOLLOW_RATE: float = 30.0
+var _key_dir: float = 0.0
+var _key_hold: float = 0.0
 
-## ATAK (W / ↑ basılı): geç fren + erken gaz. Otomatik pilot limitin %100'üne gider, fren zarfını olduğundan
+## ATAK (W / ↑ basılı): geç fren + erken gaz. Otomatik pilot limitin %102'sine gider (sınırın biraz ötesi), fren zarfını olduğundan
 ## güçlü varsayar (fren noktası ileri kayar; gerçek fren gücü değişmez → fazla hızla girersen understeer),
 ## limitte gaz arkayı kaydırabilir (CarOversteer), savrulma riski otomatik çizgide de tam, lastik daha çok aşınır.
-const ATTACK_MARGIN: float = 1.0
+const ATTACK_MARGIN: float = 1.02
 const ATTACK_BRAKE_ENVELOPE: float = 1.10
 const ATTACK_TIRE_WEAR: float = 1.35
 ## KALKIŞ TEPKİSİ: ışıklar sönünce oyuncu Atak'a basar; araç basınca kalkar. Tepki süresine göre ilk
@@ -942,8 +951,21 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 		# Klavye: hedefe kademeli yaklaş (yön değiştirirken ve bırakırken hızlı, basarken ~0.13 sn).
 		var press_rate: float = keyboard_rate_heading if physics.heading_model else KEYBOARD_STEER_RATE
 		var release_rate: float = keyboard_release_heading if physics.heading_model else KEYBOARD_STEER_RELEASE
-		var rate: float = release_rate if absf(axis) < absf(_manual_steer) or signf(axis) != signf(_manual_steer) else press_rate
-		_manual_steer = move_toward(_manual_steer, axis, rate * dt)
+		var steer_target: float = axis
+		if physics.heading_model and keyboard_soft_steer:
+			# Yumuşak dönüş: direksiyon tuşa basma süresiyle orantılı (kısa basış = küçük düzeltme, uzun = tam).
+			if absf(axis) > 0.05:
+				if signf(axis) != _key_dir:
+					_key_dir = signf(axis)
+					_key_hold = 0.0
+				_key_hold += dt
+				steer_target = _key_dir * keyboard_soft_curve(_key_hold) * absf(axis)
+			else:
+				_key_dir = 0.0
+				_key_hold = 0.0
+			press_rate = KEY_SOFT_FOLLOW_RATE
+		var rate: float = release_rate if absf(steer_target) < absf(_manual_steer) or signf(steer_target) != signf(_manual_steer) else press_rate
+		_manual_steer = move_toward(_manual_steer, steer_target, rate * dt)
 		steer = _manual_steer
 		# Otomatik yarış çizgisi: A/D basılı değilken direksiyonu çizgi sürücüsü verir.
 		if auto_line_enabled and _line_driver != null and absf(axis) < 0.05:
@@ -2087,3 +2109,10 @@ func restore_state(state: Dictionary) -> void:
 	oversteer.reset()
 	_reset_turn_physics()
 	_update_transform(true)
+
+
+## Yumuşak klavye direksiyonu: tuş basılı kalma süresi (sn) → direksiyon büyüklüğü (0..1).
+static func keyboard_soft_curve(hold: float) -> float:
+	if hold < KEY_SOFT_T0:
+		return KEY_SOFT_START * hold / KEY_SOFT_T0
+	return minf(KEY_SOFT_START + (1.0 - KEY_SOFT_START) * (hold - KEY_SOFT_T0) / maxf(key_soft_full - KEY_SOFT_T0, 0.01), 1.0)

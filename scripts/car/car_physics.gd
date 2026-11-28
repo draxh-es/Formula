@@ -89,8 +89,9 @@ static var _shared: CarPhysics = null
 @export var plan_error_max: float = 1.2
 ## Bu plan kaymasından (normalize) büyükse (sollama / savunma) eski temkinli tahmin.
 @export var plan_offset_max: float = 0.1
-## Otomatik pilot limit hızın bu oranını hedefler (küçük güvenlik payı).
-@export var target_margin: float = 0.97
+## Otomatik pilot limit hızın bu oranını hedefler (manuel oyuncu). 0.97 → 0.98 (2026-11-28). AI: min(corner_margin, bu)
+## → Elit 0.97 değişmez; oto çizgi 0.94; Atak F1Car.ATTACK_MARGIN 1.02.
+@export var target_margin: float = 0.98
 ## Fren zarfında kullanılan fren oranı (sürtünme çemberi ayrıca hesaba katılır; < 1 ek güvenlik payı).
 @export var envelope_brake_factor: float = 1.0
 ## Otomatik hedef hız bunun altına inmez (m/sn).
