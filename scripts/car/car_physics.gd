@@ -316,17 +316,11 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	var step_time: float = step / speed
 	var substeps: int = clampi(int(ceil(step_time / 0.05)), 1, 8)
 	var h: float = step_time / float(substeps)
-	var t: float = 0.0
-	var settled: bool = false
-
 	var centers: PackedVector3Array = PackedVector3Array()
 	var rights: PackedVector3Array = PackedVector3Array()
-	var lats: PackedFloat32Array = PackedFloat32Array()
 	centers.resize(count + 2)
 	rights.resize(count + 2)
-	lats.resize(count + 2)
 	spline.get_fine_frame(d0, centers, rights, 0)
-	lats[0] = n
 
 	# Limit payı: oyuncu target_margin; AI sürücü becerisine göre (Çaylak daha temkinli).
 	var margin: float = car.get_target_margin()
@@ -335,129 +329,159 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	# ortalama frenle (~%60) durulabilecek mesafe. Daha ötesi bu tick'in hedefini değiştiremez.
 	var reach_speed: float = minf(top, car.current_speed + 15.0)
 	var reach_distance: float = reach_speed * reach_speed / (2.0 * brake_env * 0.6)
-	var v_limits: PackedFloat32Array = PackedFloat32Array()
-	var kappas: PackedFloat32Array = PackedFloat32Array()
-	var grips: PackedFloat32Array = PackedFloat32Array()
-	v_limits.resize(count + 1)
-	kappas.resize(count + 1)
-	grips.resize(count + 1)
-	var last: int = 0
-	var kappa_now: float = 0.0
 
-	# Ulaşılabilir en iyi yol: araç şu anki konum + yanal hızından yarış çizgisine (AI: kendi planına), direksiyonun
-	# izin verdiği hızla (dönüş ivmesi + yön açısı sınırı) gider; yan yana araç varsa onun içinden geçemez.
-	# Dıştan gelen apex'e yay çizebilir (yüksek limit), içte sıkışan dar yayda kalır (erken fren).
-	# Oyuncu çizgiden UZAKLAŞAN direksiyon tutuyorsa (ör. içeriden sollama) eski tahmin: direksiyonu izle.
+	# Ulaşılabilir en iyi yol: araç şu anki konum + yanal hızından yarış çizgisine, direksiyonun izin verdiği hızla
+	# (dönüş ivmesi + yön açısı sınırı) gider; yan yana araç varsa onun içinden geçemez.
+	# Yalnızca MANUEL oyuncu (AI / oto çizgi kendi planını yakından izler). Oyuncu çizgiden UZAKLAŞAN direksiyon
+	# tutuyorsa aday yok (ör. içeriden sollama): yalnız direksiyon tahmini.
+	# "En iyi yol" = ulaşılabilir yollardan EN HIZLISI: aday varsa iki tahmin yapılır (çizgiye geçiş / mevcut
+	# gidişat: direksiyon tut-bırak, bırakınca araç hizalanır ve ofsette kalır) ve hedef hızı yüksek olan seçilir.
+	# Dıştan gelen geniş kalarak ya da apex'e yay çizerek daha az frenler; oyuncu ikisinden farklı sürerse
+	# lastik gerçek yolu yargılar (understeer).
 	var reach_line: RacingLine = null
-	var follow_line: bool = false
-	if reachable_prediction and heading_model:
+	var line_candidate: bool = false
+	if reachable_prediction and heading_model and plan == null and car.is_player:
 		reach_line = RacingLine.get_for(spline)
-		# Yalnızca MANUEL oyuncu: AI ve oto çizgi kendi planını zaten yakından izler (eski plana geçiş tahmini
-		# ölçümle daha doğru); otomatik pilot oyuncunun nereye gideceğini bilmez → ulaşılabilir en iyi yol.
-		if plan == null and car.is_player:
-			var line_now: float = reach_line.get_lat_at(d0 + speed * 0.5) * usable
-			follow_line = not steering or signf(steer) == signf(line_now - n)
+		var line_now: float = reach_line.get_lat_at(d0 + speed * 0.5) * usable
+		line_candidate = not steering or signf(steer) == signf(line_now - n)
 	var side_lo: float = maxf(car.side_block_left, limit_neg)
 	var side_hi: float = minf(car.side_block_right, limit_pos)
 	var reach_accel: float = steer_accel(speed, agility, control) * reach_accel_share
 	var reach_cap: float = speed * sin(max_heading) * 0.85
-	var travelled: float = 0.0
 
-	for k: int in range(1, count + 2):
-		if follow_line:
-			for _s: int in range(substeps):
-				travelled += speed * h
-				var preview: float = speed * reach_preview_time
-				var aim_d: float = d0 + travelled + preview
-				var aim: float = (plan.get_planned_lat(aim_d) if plan != null else reach_line.get_lat_at(aim_d)) * usable
-				var lo: float = side_lo if travelled < side_block_window else limit_neg
-				var hi: float = side_hi if travelled < side_block_window else limit_pos
-				if lo < hi:
-					aim = clampf(aim, lo, hi)
-				var desired: float = clampf((aim - n) / maxf(reach_preview_time, 0.05), -reach_cap, reach_cap)
-				lat_v = move_toward(lat_v, desired, reach_accel * h)
-				n = clampf(n + lat_v * h, lo if lo < hi else limit_neg, hi if lo < hi else limit_pos)
-		# Tahmini yatay hareket (oturduysa ofset sabit, entegrasyon atlanır).
-		elif not settled:
-			for _s: int in range(substeps):
-				if steering and t < steer_hold_time:
-					if heading_model:
-						# Yön modeli: direksiyon = yanal ivme; yanal hız yön açısı sınırına kadar birikir.
-						var cap_h: float = speed * sin(max_heading)
-						lat_v = clampf(lat_v + steer * steer_accel(speed, agility, control) * h, -cap_h, cap_h)
+	var passes: Array[bool] = [false]
+	if line_candidate:
+		passes = [true, false]
+	var target: float = -1.0
+	var follow_line: bool = false
+	var lats: PackedFloat32Array = PackedFloat32Array()
+	var v_limits: PackedFloat32Array = PackedFloat32Array()
+	var last: int = 0
+	var kappa_now: float = 0.0
+	var corner_limit: float = top
+	for pass_follow: bool in passes:
+		n = car.lateral_pos * usable
+		lat_v = car.lateral_velocity
+		var t: float = 0.0
+		var settled: bool = false
+		var travelled: float = 0.0
+		var p_lats: PackedFloat32Array = PackedFloat32Array()
+		var p_vlim: PackedFloat32Array = PackedFloat32Array()
+		var p_kappas: PackedFloat32Array = PackedFloat32Array()
+		var p_grips: PackedFloat32Array = PackedFloat32Array()
+		p_lats.resize(count + 2)
+		p_vlim.resize(count + 1)
+		p_kappas.resize(count + 1)
+		p_grips.resize(count + 1)
+		p_lats[0] = n
+		var p_last: int = 0
+		var p_kappa_now: float = 0.0
+		var p_corner: float = top
+
+		for k: int in range(1, count + 2):
+			if pass_follow:
+				for _s: int in range(substeps):
+					travelled += speed * h
+					var aim_d: float = d0 + travelled + speed * reach_preview_time
+					var aim: float = reach_line.get_lat_at(aim_d) * usable
+					var lo: float = side_lo if travelled < side_block_window else limit_neg
+					var hi: float = side_hi if travelled < side_block_window else limit_pos
+					if lo < hi:
+						aim = clampf(aim, lo, hi)
+					var desired: float = clampf((aim - n) / maxf(reach_preview_time, 0.05), -reach_cap, reach_cap)
+					lat_v = move_toward(lat_v, desired, reach_accel * h)
+					n = clampf(n + lat_v * h, lo if lo < hi else limit_neg, hi if lo < hi else limit_pos)
+			# Tahmini yatay hareket (oturduysa ofset sabit, entegrasyon atlanır).
+			elif not settled:
+				for _s: int in range(substeps):
+					if steering and t < steer_hold_time:
+						if heading_model:
+							# Yön modeli: direksiyon = yanal ivme; yanal hız yön açısı sınırına kadar birikir.
+							var cap_h: float = speed * sin(max_heading)
+							lat_v = clampf(lat_v + steer * steer_accel(speed, agility, control) * h, -cap_h, cap_h)
+						else:
+							lat_v = move_toward(lat_v, steer * max_lat, accel * h)
 					else:
-						lat_v = move_toward(lat_v, steer * max_lat, accel * h)
-				else:
-					lat_v = move_toward(lat_v, 0.0, release * h)
-				n += lat_v * h
-				if n > limit_pos:
-					n = limit_pos
-					lat_v = minf(lat_v, 0.0)
-				elif n < limit_neg:
-					n = limit_neg
-					lat_v = maxf(lat_v, 0.0)
-				t += h
-			settled = lat_v == 0.0 and (not steering or t >= steer_hold_time)
-		spline.get_fine_frame(d0 + float(k) * step, centers, rights, k)
-		# AI: tahmin kendi planına (yarış çizgisi) ~plan_blend_distance içinde geçer; oyuncu: direksiyon tahmini.
-		var predicted: float = n
-		if plan != null and not follow_line:
-			var w: float = clampf(float(k) * step / plan_blend_distance, 0.0, 1.0)
-			predicted = clampf(lerpf(n, plan.get_planned_lat(d0 + float(k) * step) * usable, w), limit_neg, limit_pos)
-		lats[k] = predicted
-		if k < 2:
-			continue
+						lat_v = move_toward(lat_v, 0.0, release * h)
+					n += lat_v * h
+					if n > limit_pos:
+						n = limit_pos
+						lat_v = minf(lat_v, 0.0)
+					elif n < limit_neg:
+						n = limit_neg
+						lat_v = maxf(lat_v, 0.0)
+					t += h
+				settled = lat_v == 0.0 and (not steering or t >= steer_hold_time)
+			spline.get_fine_frame(d0 + float(k) * step, centers, rights, k)
+			# AI: tahmin kendi planına (yarış çizgisi) ~plan_blend_distance içinde geçer; oyuncu: direksiyon tahmini.
+			var predicted: float = n
+			if plan != null:
+				var w: float = clampf(float(k) * step / plan_blend_distance, 0.0, 1.0)
+				predicted = clampf(lerpf(n, plan.get_planned_lat(d0 + float(k) * step) * usable, w), limit_neg, limit_pos)
+			p_lats[k] = predicted
+			if k < 2:
+				continue
 
-		# j: değerlendirilen yayın orta noktası (j-1, j, j+1).
-		var j: int = k - 1
-		var dist_j: float = d0 + float(j) * step
-		var kappa: float
-		if analytic_offset_curvature:
-			# Yol eğriliği analitik: merkez (kalibre, yumuşatılmış) eğrilik + ofset + yanal hareket.
-			#   ofset: yarıçap R = 1/κc + n (n metre, + sağ; sola dönüşte sağ = dış) → κ = κc / (1 + κc·n)
-			#   yanal hareket: n'' (yanal konumun yola göre 2. türevi) yolu döndürür → κ -= n''
-			# (Eski yöntem ham spline noktalarının çember farkını eklerdi; ham noktalar viraj tepesinde
-			#  yumuşatılmış eğrilikten çok keskin olduğundan iç/dış etkisi ~2 kat abartılıyordu.)
-			var kc: float = spline.get_signed_kappa_at(dist_j)
-			var offset_kappa: float = kc / maxf(1.0 + kc * lats[j], 0.25)
-			var n_dd: float = (lats[j + 1] - 2.0 * lats[j] + lats[j - 1]) / (step * step)
-			kappa = offset_kappa - n_dd
-		else:
-			var kappa_path: float = circle_curvature(centers[j - 1] + rights[j - 1] * lats[j - 1], centers[j] + rights[j] * lats[j], centers[j + 1] + rights[j + 1] * lats[j + 1])
-			var kappa_center: float = circle_curvature(centers[j - 1], centers[j], centers[j + 1])
-			kappa = spline.get_signed_kappa_at(dist_j) + (kappa_path - kappa_center)
-		var lat_norm: float = lats[j] / usable
-		var grip: float = grip_asphalt
-		if absf(lat_norm) > asphalt_limit:
-			grip = get_surface_grip(surface_at(spline, dist_j, lat_norm))
-		var v_limit: float = minf(limit_speed(kappa, grip, corner_scale, mech_grip, aero) * margin, top)
-		if j == 1:
-			kappa_now = kappa
-			car.corner_limit_speed = v_limit
-		v_limits[j] = v_limit
-		kappas[j] = absf(kappa)
-		grips[j] = grip
-		last = j
-		if float(j - 1) * step >= reach_distance:
-			break
+			# j: değerlendirilen yayın orta noktası (j-1, j, j+1).
+			var j: int = k - 1
+			var dist_j: float = d0 + float(j) * step
+			var kappa: float
+			if analytic_offset_curvature:
+				# Yol eğriliği analitik: merkez (kalibre, yumuşatılmış) eğrilik + ofset + yanal hareket.
+				#   ofset: yarıçap R = 1/κc + n (n metre, + sağ; sola dönüşte sağ = dış) → κ = κc / (1 + κc·n)
+				#   yanal hareket: n'' (yanal konumun yola göre 2. türevi) yolu döndürür → κ -= n''
+				# (Eski yöntem ham spline noktalarının çember farkını eklerdi; ham noktalar viraj tepesinde
+				#  yumuşatılmış eğrilikten çok keskin olduğundan iç/dış etkisi ~2 kat abartılıyordu.)
+				var kc: float = spline.get_signed_kappa_at(dist_j)
+				var offset_kappa: float = kc / maxf(1.0 + kc * p_lats[j], 0.25)
+				var n_dd: float = (p_lats[j + 1] - 2.0 * p_lats[j] + p_lats[j - 1]) / (step * step)
+				kappa = offset_kappa - n_dd
+			else:
+				var kappa_path: float = circle_curvature(centers[j - 1] + rights[j - 1] * p_lats[j - 1], centers[j] + rights[j] * p_lats[j], centers[j + 1] + rights[j + 1] * p_lats[j + 1])
+				var kappa_center: float = circle_curvature(centers[j - 1], centers[j], centers[j + 1])
+				kappa = spline.get_signed_kappa_at(dist_j) + (kappa_path - kappa_center)
+			var lat_norm: float = p_lats[j] / usable
+			var grip: float = grip_asphalt
+			if absf(lat_norm) > asphalt_limit:
+				grip = get_surface_grip(surface_at(spline, dist_j, lat_norm))
+			var v_limit: float = minf(limit_speed(kappa, grip, corner_scale, mech_grip, aero) * margin, top)
+			if j == 1:
+				p_kappa_now = kappa
+				p_corner = v_limit
+			p_vlim[j] = v_limit
+			p_kappas[j] = absf(kappa)
+			p_grips[j] = grip
+			p_last = j
+			if float(j - 1) * step >= reach_distance:
+				break
 
-	# Geriye doğru fren zarfı (tur simülasyonu yöntemi), sürtünme çemberiyle:
-	#   v_izin(j) = min( v_limit(j),  sqrt( v_izin(j+1)² + 2 · a_fren(j) · adım ) )
-	#   a_fren(j) = a_fren · yüzey · max( sqrt(1 - kullanım²), taban ),  kullanım = v² · κ / a_max(v)
-	# Böylece otomatik fren, viraj içinde (lastik yanal yükteyken) frenin zayıflayacağını bilerek
-	# daha erken başlar; keskinleşen virajlara (Monaco tipi) yetişir.
-	var allowed: float = v_limits[last]
-	for j: int in range(last - 1, 0, -1):
-		var a_max: float = max_lateral_accel(allowed, grips[j], corner_scale, mech_grip, aero)
-		var usage: float = clampf(allowed * allowed * kappas[j] / maxf(a_max, 0.1), 0.0, 1.0)
-		var a_brake: float = brake_env * grips[j] * maxf(sqrt(1.0 - usage * usage), combined_brake_floor)
-		allowed = minf(v_limits[j], sqrt(allowed * allowed + 2.0 * a_brake * step))
-	var target: float = minf(allowed, top)
+		# Geriye doğru fren zarfı (tur simülasyonu yöntemi), sürtünme çemberiyle:
+		#   v_izin(j) = min( v_limit(j),  sqrt( v_izin(j+1)² + 2 · a_fren(j) · adım ) )
+		#   a_fren(j) = a_fren · yüzey · max( sqrt(1 - kullanım²), taban ),  kullanım = v² · κ / a_max(v)
+		# Böylece otomatik fren, viraj içinde (lastik yanal yükteyken) frenin zayıflayacağını bilerek
+		# daha erken başlar; keskinleşen virajlara (Monaco tipi) yetişir.
+		var allowed: float = p_vlim[p_last]
+		for j: int in range(p_last - 1, 0, -1):
+			var a_max: float = max_lateral_accel(allowed, p_grips[j], corner_scale, mech_grip, aero)
+			var usage: float = clampf(allowed * allowed * p_kappas[j] / maxf(a_max, 0.1), 0.0, 1.0)
+			var a_brake: float = brake_env * p_grips[j] * maxf(sqrt(1.0 - usage * usage), combined_brake_floor)
+			allowed = minf(p_vlim[j], sqrt(allowed * allowed + 2.0 * a_brake * step))
+		var p_target: float = minf(allowed, top)
+		# Daha yüksek hedef hızı veren tahmin seçilir (eşitlikte ilk geçiş = çizgiye geçiş korunur).
+		if p_target > target:
+			target = p_target
+			follow_line = pass_follow
+			lats = p_lats
+			v_limits = p_vlim
+			last = p_last
+			kappa_now = p_kappa_now
+			corner_limit = p_corner
 
+	car.corner_limit_speed = corner_limit
 	# Anlık yay eğriliği: üstel yumuşatma (sabit tick → deterministik).
 	var alpha: float = 1.0 - exp(-dt / maxf(curvature_smoothing_time, 0.001))
 	car.path_curvature = lerpf(car.path_curvature, kappa_now, alpha)
-	# F4 görseli: oyuncunun tahmini yolu (normalize lat) + hangi noktalar viraj limitli (sarı).
+	# F4 görseli: oyuncunun seçilen tahmini yolu (normalize lat) + hangi noktalar viraj limitli (sarı).
 	if car.is_player:
 		var points: int = mini(last + 1, lats.size())
 		car.predicted_lats.resize(points)

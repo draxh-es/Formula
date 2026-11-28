@@ -267,7 +267,9 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   hareketinden: κc/(1+κc·n) − Δ(yanal hız)/dt/v², süzgeç `CarPhysics.actual_curvature_smoothing` 0.06 sn) →
   `CarPhysics.grip_curvature(car)` (yön modelinde gerçek, eski modelde tahmin). `path_curvature` yalnız otomatik
   pilot hedef hızı / corner_limit_speed içindir. understeer_scrub 0.08 → 0.5 (limiti zorlamak bedava değil).
-- **Ulaşılabilir en iyi yol** (`reachable_prediction`, yalnız MANUEL oyuncu): direksiyon yarış çizgisine doğruysa
+- **Ulaşılabilir en iyi yol** (`reachable_prediction`, yalnız MANUEL oyuncu; İKİ tahmin, hedef hızı yüksek olan seçilir:
+  çizgiye geçiş ve mevcut gidişat — bırakılan araç hizalanıp ofsette kalır, "bırakıldı = çizgiye gider" varsayımı
+  öğretici slip dersinde gereksiz erken frene yol açıyordu): direksiyon yarış çizgisine doğruysa
   ya da bırakılmışsa, tahmin aracın konumundan yarış çizgisine direksiyon sınırlarıyla (reach_accel_share 0.8,
   reach_preview_time 0.45) giden yolu simüle eder → dıştan gelen daha az, içte kalan (yan yana araç: side_block_*,
   7 m boyuna / 4.5 m yanal, 2.4 m pay, ilk 45 m) daha erken frenler. AI / oto çizgi eski plan tahmininde kalır
