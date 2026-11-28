@@ -33,7 +33,7 @@ const LESSONS: Array[Dictionary] = [
 		"text": "Virajdan önce dışa yönel, viraja erkenden içe dön ve apex'e (viraj ortasındaki iç nokta) değ, çıkışta tekrar dışa aç. Sarı noktaları izle.",
 		"hint": "Dönüşe noktalardan biraz önce başla: araç dönmek için zaman ister, geç kalırsan apex'i kaçırırsın."},
 	{"id": "kerb", "title": "KERB VE ÇİM", "keys": "A  /  D",
-		"text": "Kırmızı-beyaz kerb biraz yavaşlatır; çim çok yavaşlatır ve pist dışı sayılır. Mavi işarette kerbe dokun ama çime girme!",
+		"text": "Kırmızı-beyaz kerb biraz yavaşlatır; çim çok yavaşlatır ve pist dışı sayılır. Mavi işarette kerbe dokun — çime değersen hemen pist tarafına dön!",
 		"hint": "Kerbe doğru kısa bir dönüş yap, sonra tuşu bırak: araç hizalanınca kerbin üstünde düz gider."},
 	{"id": "slide", "title": "VİRAJDA KAYMA VE SAVRULMA", "keys": "A  /  D",
 		"text": "Virajda tuşu uzun ve sert tutarsan araç lastiklerin taşıyabileceğinden fazla döner: önce dışa kayar (understeer), limitte arka kopar (savrulma, spin). Bu virajı yumuşak dönerek ve çime girmeden geç.",
@@ -292,11 +292,17 @@ func _update_lesson(dt: float) -> void:
 				else:
 					_fail("Apex'i kaçırdın — viraj ortasında içeride olmalısın")
 		"kerb":
+			# Kerb bandı dar (~0.7 m): çime kısa değmek hemen başarısızlık değil; 0.6 sn'den uzun çim → geri sar.
 			if _player.is_on_grass:
-				_fail("Çime girdin — kerbe dokun ama çime girme")
+				_data["grass_t"] = float(_data.get("grass_t", 0.0)) + dt
+				_data["touched_grass"] = true
+				_status("Çimdesin! Hemen pist tarafına dön")
+				if float(_data["grass_t"]) > 0.6:
+					_fail("Çimde kaldın — kerbe dokun ama çimden uzak dur")
 				return
+			_data["grass_t"] = 0.0
 			if _player.is_on_kerb:
-				_pass("Kerbe dokundun, çime girmedin!")
+				_pass("Kerbe dokundun!" if not bool(_data.get("touched_grass", false)) else "Kerbe dokundun — ama çime de değdin, çim seni yavaşlatır")
 				return
 			if _player.total_distance > float(_data["deadline_total"]):
 				_fail("Kerbe dokunmadın")
@@ -515,7 +521,7 @@ func _find_next_corner(from_d: float) -> Dictionary:
 	return {"start": start, "apex": apex, "end": _spline.wrap_distance(d - calm)}
 
 
-## d'den sonra kerb bulunan ilk ≥ 25 m'lik bölüm: {start, end, side, lat}. Viraj içinde önce dış, sonra iç kenar.
+## d'den sonra kerb bulunan ilk ≥ 35 m'lik bölüm: {start, end, side, lat}. Viraj içinde önce dış, sonra iç kenar.
 ## lat: kerb bandının ortası (asfalt sınırı 1.0 + kerb genişliğinin yarısı).
 func _find_kerb_segment(from_d: float) -> Dictionary:
 	var corner_from: float = from_d
@@ -536,9 +542,9 @@ func _find_kerb_segment(from_d: float) -> Dictionary:
 					if run_start < 0.0:
 						run_start = d
 					run += 5.0
-					if run >= 25.0:
+					if run >= 35.0:
 						return {"start": run_start, "end": _spline.wrap_distance(run_start + minf(run + 15.0, 60.0)),
-							"side": side, "lat": side * (1.0 + width * 0.5)}
+							"side": side, "lat": side * (1.0 + width * 0.3)}
 				else:
 					run_start = -1.0
 					run = 0.0

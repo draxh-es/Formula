@@ -259,3 +259,11 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   pist dışı eskiyle aynı aralıkta.
 - Son 1x ayar (klavye 8/12, snap 0.18; aç-kapa klavye botu, 3 tur): Hafif Monaco 0 spin; Gerçekçi Monaco 3, Silverstone 0,
   Hungaroring 5 spin (bot insan kadar yumuşak değil). 22 araç GP 1x: 22/22 bitirdi, spin 0.
+
+## ÖĞRETİCİ 2 — YÖN MODELİNE GÖRE (egitim2 dalı = yon-surus + öğretici güncellemesi, 2026-11-28)
+- Direksiyon dersi 3 aşamalı: (0) D basılı → araç döner (yanal hız > 3.5 m/sn), (1) bırak → direksiyon yardımı hizalar
+  (|yanal hız| < 0.8), (2) yeşil şeritler o anki konumdan çizilir (sol, sonra sağ). 0/1'de çim veya 900 m süre → geri sar.
+- Metinler "kayarsın" yerine "dönersin / hizalanır" (direksiyon, yarış çizgisi, kerb, kayma dersleri + ipuçları).
+- Kerb dersi: en az 35 m kerb bölümü, hedef kerbin iç yarısı (1 + 0.3·genişlik); çime kısa değmek serbest, 0.6 sn'den
+  uzun çim → geri sar; herhangi bir kerbe dokunmak dersi geçirir.
+- Test (time_scale 1, gerçek fizik adımı): bot 12/12, geri sarma yok; çim/şerit hatalarında geri sarma çalışıyor.
