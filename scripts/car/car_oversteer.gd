@@ -38,7 +38,7 @@ const MIN_SPEED: float = 25.0                 # m/sn (~90 km/s) altında savrulm
 const SNAP_USAGE: float = 0.90                # tutuş kullanımı (yanal ivme / sınır) bu oranın üstünde
 const SNAP_JERK: float = 55.0                 # m/sn³ — bu yanal sarsıntının üstü itki üretir
 ## İtki oranı (rad/sn²) / (m/sn³): eski tick başı 0.012 itkinin 0.05 sn adımdaki karşılığı (0.012 / 0.05).
-static var snap_gain_rate: float = 0.24
+static var snap_gain_rate: float = 0.18
 ## Sarsıntı süzgeç süresi (sn).
 const JERK_FILTER_TIME: float = 0.05
 const SNAP_MAX_IMPULSE: float = 1.4           # rad/sn, tek tick'te en fazla
