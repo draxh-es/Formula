@@ -153,6 +153,9 @@ static var _shared: CarPhysics = null
 ## Oyuncu aracında yatay sürtünme debug göstergesi (yatay hız, tick kaybı, hedef, tavan, gerçek hız).
 @export var debug_scrub_overlay: bool = false
 
+## Yol eğriliği analitik hesap (ofset + yanal hareket). false: eski ham çember farkı (karşılaştırma için).
+static var analytic_offset_curvature: bool = true
+
 
 ## Paylaşılan ayar nesnesi (.tres varsa oradan, yoksa varsayılanlar).
 static func get_shared() -> CarPhysics:
@@ -350,10 +353,22 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 
 		# j: değerlendirilen yayın orta noktası (j-1, j, j+1).
 		var j: int = k - 1
-		var kappa_path: float = circle_curvature(centers[j - 1] + rights[j - 1] * lats[j - 1], centers[j] + rights[j] * lats[j], centers[j + 1] + rights[j + 1] * lats[j + 1])
-		var kappa_center: float = circle_curvature(centers[j - 1], centers[j], centers[j + 1])
 		var dist_j: float = d0 + float(j) * step
-		var kappa: float = spline.get_signed_kappa_at(dist_j) + (kappa_path - kappa_center)
+		var kappa: float
+		if analytic_offset_curvature:
+			# Yol eğriliği analitik: merkez (kalibre, yumuşatılmış) eğrilik + ofset + yanal hareket.
+			#   ofset: yarıçap R = 1/κc + n (n metre, + sağ; sola dönüşte sağ = dış) → κ = κc / (1 + κc·n)
+			#   yanal hareket: n'' (yanal konumun yola göre 2. türevi) yolu döndürür → κ -= n''
+			# (Eski yöntem ham spline noktalarının çember farkını eklerdi; ham noktalar viraj tepesinde
+			#  yumuşatılmış eğrilikten çok keskin olduğundan iç/dış etkisi ~2 kat abartılıyordu.)
+			var kc: float = spline.get_signed_kappa_at(dist_j)
+			var offset_kappa: float = kc / maxf(1.0 + kc * lats[j], 0.25)
+			var n_dd: float = (lats[j + 1] - 2.0 * lats[j] + lats[j - 1]) / (step * step)
+			kappa = offset_kappa - n_dd
+		else:
+			var kappa_path: float = circle_curvature(centers[j - 1] + rights[j - 1] * lats[j - 1], centers[j] + rights[j] * lats[j], centers[j + 1] + rights[j + 1] * lats[j + 1])
+			var kappa_center: float = circle_curvature(centers[j - 1], centers[j], centers[j + 1])
+			kappa = spline.get_signed_kappa_at(dist_j) + (kappa_path - kappa_center)
 		var lat_norm: float = lats[j] / usable
 		var grip: float = grip_asphalt
 		if absf(lat_norm) > asphalt_limit:
