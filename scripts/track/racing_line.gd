@@ -25,6 +25,8 @@ const RELAXATION: float = 1.4
 static var mu: float = 0.02
 ## Tam gaz alınan kıvrımlarda eğrilik ağırlığının tabanı (çizgi yine de pürüzsüz kalsın).
 static var weight_floor: float = 0.03
+## Çizgi ara değerlemesi: true Catmull-Rom (pürüzsüz), false doğrusal (eski; karşılaştırma için).
+static var smooth_interpolation: bool = true
 
 static var _cache: Dictionary = {}
 
@@ -50,7 +52,18 @@ func get_lat_at(dist: float) -> float:
 		return 0.0
 	var f: float = fposmod(dist, total_length) / spacing
 	var i0: int = int(floor(f)) % count
-	return lerpf(lats[i0], lats[(i0 + 1) % count], f - floor(f))
+	var t: float = f - floor(f)
+	if not smooth_interpolation:
+		return lerpf(lats[i0], lats[(i0 + 1) % count], t)
+	# Catmull-Rom: eğim örnek noktalarında sürekli (doğrusal ara değerleme her 7 m'de köşe yapar →
+	# otomatik pilotun yol eğriliğinde sahte sıçramalar ve erken fren).
+	var p0: float = lats[(i0 - 1 + count) % count]
+	var p1: float = lats[i0]
+	var p2: float = lats[(i0 + 1) % count]
+	var p3: float = lats[(i0 + 2) % count]
+	var t2: float = t * t
+	var t3: float = t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 
 
 ## Çizginin eğimi: d(lat)/ds (normalize / metre). AI ileri besleme (feed-forward) için.
