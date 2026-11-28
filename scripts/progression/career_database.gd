@@ -4,11 +4,13 @@ extends RefCounted
 ##
 ## 6 bölüm × 5 aşama. Tüm kariyer yarışları 5 tur / 8 araç ve rastgele pistte (25 pist) koşulur.
 ## AI temposu gerçekçi F1 aralığında kademeli artar (rubber-banding yok):
-##   Aşama 1: 0.955–0.980  •  Aşama 15: 0.988–1.012  •  Aşama 30: 1.016–1.042
+##   Aşama 1: 0.955–0.980  •  Aşama 15: 0.988–1.012  •  Aşama 30: 1.008–1.032
 ## Boss aşamalarında (5, 10, 15, 20, 25, 30) boss pilot ai_pace_max + 0.005 ile Pole'den (P1) başlar
 ## ve geçiş hedefi 1. sıradır.
 
 const TOTAL_STAGES: int = 30
+const RECOMMENDED_PR_START: float = 175.0
+const RECOMMENDED_PR_END: float = 850.0
 const STAGES_PER_CHAPTER: int = 5
 
 const CHAPTERS: Array[Dictionary] = [
@@ -27,7 +29,8 @@ const CHAPTERS: Array[Dictionary] = [
 ]
 
 ## Tempo çapaları: (aşama, ai_pace_min, ai_pace_max) — aradaki aşamalar doğrusal.
-const PACE_ANCHORS: Array[Vector3] = [Vector3(1, 0.955, 0.980), Vector3(15, 0.988, 1.012), Vector3(30, 1.016, 1.042)]
+## 2026-11-29 kariyer dengesi: 30. aşama 1.016–1.042 → 1.008–1.032 (önerilen güçteki aracın temposuna hizalı).
+const PACE_ANCHORS: Array[Vector3] = [Vector3(1, 0.955, 0.980), Vector3(15, 0.988, 1.012), Vector3(30, 1.008, 1.032)]
 
 
 static func get_all_stages() -> Array[Dictionary]:
@@ -65,7 +68,9 @@ static func get_stage(stage_number: int) -> Dictionary:
 		pass_position = 3
 
 	var progress: float = float(stage - 1) / float(TOTAL_STAGES - 1)
-	var recommended_pr: int = roundi(125.0 + (880.0 - 125.0) * pow(progress, 1.15))
+	# Önerilen güç (2026-11-29 kariyer dengesi): başlangıç aracının gücünden (175) başlar, 850'de biter
+	# (eski 125 → 880: ilk aşamalar aşırı kolay, son aşama parça birleştirme tavanının üstündeydi).
+	var recommended_pr: int = roundi(RECOMMENDED_PR_START + (RECOMMENDED_PR_END - RECOMMENDED_PR_START) * pow(progress, 1.15))
 
 	var crates: Array = ["part_standard"]
 	var coins: int = 300 + 60 * stage

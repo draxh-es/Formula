@@ -430,3 +430,23 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   (yalnız `driver_*`; genel stat bonusu yok, tempo yine `skill_pace`). 8 araç Silverstone: Leclerc 31 çıkış ivmesi,
   Piastri sollama ivmesi, Hülkenberg kalkış, Alonso / Gasly koridor. (`_notify_driver_passive` HUD bildirimi yalnız oyuncu.)
 - Regresyon: öğretici 12/12, GP 22/22, manuel Monaco 62.4, Elit AI (kartlı) Monaco 60.2 / 8 pist dışı.
+
+## KARİYER DENGESİ (kariyer-denge dalı, 2026-11-29) — hedef: 30. aşamaya ~250 yarış
+- Test araçları `_tmp_test/career.gd` (aşama yarışı, oyuncu PR = önerilen; profil: oto çizgi, kalkış 0.25 sn, en nadir kart,
+  ERS düzlükte; `atak` argümanı Atak basılı) ve `_tmp_test/econ.gd` (gerçek ödül / kutu / birleştirme fonksiyonlarıyla
+  ekonomi simülasyonu; `k` = her yarış rastgele P1–P4).
+- **Sorun (önce):** 5 turluk yarışta her rakip 10 rastgele kart → önerilen PR'da hiçbir boss geçilemiyordu (kartsız: oyuncu
+  3–5 sn/tur hızlı). Ekonomi üstel: 15. aşama ~80, 25. ~1300–2800 yarış, 30. 3000 yarışta ulaşılamıyordu.
+- **Rakip kartları:** kapıda kart alma olasılığı `RaceManager.AI_CARD_CHANCE_START/END` 0.35 → 0.50, en yüksek nadirlik
+  `AI_CARD_RARITY_START/END` NADİR → EPİK; ilerleme `_difficulty_progress()` (kariyer aşaması, yoksa oyuncu ligi).
+- **Kariyer tempo çapası:** 30. aşama 1.016–1.042 → 1.008–1.032 (`CareerDatabase.PACE_ANCHORS`).
+- **Önerilen güç:** 125 → 880 yerine 175 (başlangıç aracı) → 850 (`RECOMMENDED_PR_START/END`).
+- **Ekonomi:** kariyer yarışında parça kutusu = bölümün **Kariyer Parça Kutusu** (`CrateManager.get_career_crate_id`,
+  mağazada satılmaz; seviye [1, 2, 3, 4, 6, 8], %15 +1; nadirlik Gelişmiş Kutu oranlarından Bölüm 6'da
+  10/30/34/18/8'e); para × (1 + 0.05 · (aşama − 1)) (`RaceRewardCalculator.CAREER_COIN_GROWTH`).
+- **Sonuç:**
+  - Ekonomi (karışık P1–P4, 10 tohum): 10. aşama 10–29, 20. 47–89, 25. 78–135, 30. 142–480 yarış (ort. ~236).
+  - Zorluk (önerilen PR, oto çizgi Atak'sız): normal aşamalar 3 / 8 / 13 / 18 / 23 / 28 geçildi; bosslar 5, 10 geçildi,
+    15 dört pistte 3/4, 20 / 25 / 30 kalındı.
+  - Atak'lı profil: 20 1/2, 25 0/2 (P2, 0.8–1.8 sn), 30 2/2 → son bosslar Atak / iyi sürüş ister.
+  - Tek yarış sonucu kart şansıyla değişken. Öğretici 12/12, GP 22/22.

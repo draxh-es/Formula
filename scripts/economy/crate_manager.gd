@@ -71,28 +71,65 @@ const CRATES: Array[Dictionary] = [
 
 static var _rng: RandomNumberGenerator = null
 
+## KARİYER PARÇA KUTULARI (2026-11-29, kariyer dengesi): kariyer yarışlarında bölüme göre (6 bölüm) kazanılır,
+## mağazada SATILMAZ. Bölüm ilerledikçe daha yüksek seviyeli parça → birleştirmenin üstel maliyeti ileri aşamalarda
+## kırılır (hedef: 2. bitiren oyuncu 30. aşamaya ~250 yarışta). Seviye CAREER_CRATE_LEVELS[bölüm], şansla +1.
+const CAREER_CRATE_LEVELS: Array[int] = [1, 2, 3, 4, 6, 8]
+const CAREER_CRATE_BONUS_CHANCE: float = 0.15
+## Nadirlik şansları: Bölüm 1 = Gelişmiş Parça Kutusu oranları, Bölüm 6 = CAREER_CRATE_ODDS_LAST (doğrusal).
+const CAREER_CRATE_ODDS: Array[float] = [48.0, 36.0, 12.5, 2.9, 0.6]
+const CAREER_CRATE_ODDS_LAST: Array[float] = [10.0, 30.0, 34.0, 18.0, 8.0]
+
+
+## Bölüm (0..5) için kariyer kutusu kimliği.
+static func get_career_crate_id(chapter_index: int) -> String:
+	return "part_career_%d" % (clampi(chapter_index, 0, CAREER_CRATE_LEVELS.size() - 1) + 1)
+
+
+static func _career_crates() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for i: int in range(CAREER_CRATE_LEVELS.size()):
+		var level: int = CAREER_CRATE_LEVELS[i]
+		result.append({
+			"id": "part_career_%d" % (i + 1), "name": "Kariyer Parça Kutusu %d" % (i + 1), "kind": "part",
+			"price": 0, "currency": "coins", "shop": false,
+			"odds": _career_odds(i),
+			"levels": [level], "bonus_level": level + 1, "bonus_level_chance": CAREER_CRATE_BONUS_CHANCE,
+			"description": "Kariyer Bölüm %d ödülü: rastgele parça, Seviye %d (%%%d şansla Seviye %d)." % [i + 1, level, roundi(CAREER_CRATE_BONUS_CHANCE * 100.0), level + 1],
+			"accent": Color(1.0, 0.55, 0.15),
+		})
+	return result
+
+
+static func _all_definitions() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	result.append_array(CRATES)
+	result.append_array(_career_crates())
+	return result
+
 
 # ==============================================================================
 # SORGULAR
 # ==============================================================================
 static func get_all_crates() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for crate: Dictionary in CRATES:
+	for crate: Dictionary in _all_definitions():
 		result.append(crate.duplicate(true))
 	return result
 
 
 static func get_crate_by_id(crate_id: String) -> Dictionary:
-	for crate: Dictionary in CRATES:
+	for crate: Dictionary in _all_definitions():
 		if String(crate["id"]) == crate_id:
 			return crate.duplicate(true)
 	return {}
 
 
+## Mağazada satılan kutular (kariyer kutuları hariç).
 static func get_crates_by_kind(kind: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for crate: Dictionary in CRATES:
-		if String(crate["kind"]) == kind:
+		if String(crate["kind"]) == kind and bool(crate.get("shop", true)):
 			result.append(crate.duplicate(true))
 	return result
 
@@ -226,3 +263,12 @@ static func _get_rng() -> RandomNumberGenerator:
 		_rng = RandomNumberGenerator.new()
 		_rng.randomize()
 	return _rng
+
+
+## Bölüm i (0..5) kariyer kutusu nadirlik şansları: ilk ve son bölüm oranları arasında doğrusal.
+static func _career_odds(chapter_index: int) -> Array:
+	var t: float = float(chapter_index) / float(maxi(CAREER_CRATE_LEVELS.size() - 1, 1))
+	var odds: Array = []
+	for r: int in range(CAREER_CRATE_ODDS.size()):
+		odds.append(snappedf(lerpf(CAREER_CRATE_ODDS[r], CAREER_CRATE_ODDS_LAST[r], t), 0.1))
+	return odds

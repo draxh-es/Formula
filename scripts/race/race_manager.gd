@@ -118,6 +118,11 @@ var tutorial_mode: bool = false
 ## Rakip kart kapıları: araç → önceki pist oranı / alınan "tur_kapı" anahtarları.
 ## Rakipler kart alsın mı (test / ayar için).
 static var ai_cards_enabled: bool = true
+## Rakip kart olasılığı (kapı başına) ve en yüksek nadirlik: ilerleme 0 (kariyer 1. aşama / Bronz) → 1 (30. aşama / Şampiyon).
+const AI_CARD_CHANCE_START: float = 0.35
+const AI_CARD_CHANCE_END: float = 0.50
+const AI_CARD_RARITY_START: int = 1
+const AI_CARD_RARITY_END: int = 2
 var _ai_gate_prev: Dictionary = {}
 var _ai_gates_taken: Dictionary = {}
 ## Aktif Yetenekler panelinde oyuncunun anlık kart etkileri (canlı değerler).
@@ -1637,6 +1642,7 @@ func _claim_race_rewards(player_position: int) -> void:
 		"total_laps": total_laps,
 		"overtake_count": player.overtakes_made,
 		"had_fastest_lap": had_fastest_lap,
+		"career_stage": int(race_config.get("career_stage", 0)) if String(race_config.get("race_type", "")) == "career" else 0,
 	}
 	_rewards = RaceRewardCalculator.calculate_rewards(summary, GameState.get_vip_bonuses(), GameState.get_current_league())
 	GameState.apply_race_rewards(_rewards)
@@ -2764,11 +2770,18 @@ func _check_ai_card_gates() -> void:
 				continue
 			taken[key] = true
 			_ai_gates_taken[car] = taken
+			# Kariyer dengesi: kart alma olasılığı ve en yüksek nadirlik ilerlemeyle artar (aşama / lig).
+			if _rng.randf() > _ai_card_chance():
+				continue
 			var roll: Array[Dictionary] = SkillCardDatabase.roll_card_choices(1, 0)
 			if roll.is_empty():
 				continue
-			car.card_manager.apply_card(roll[0], car)
-			_announce_ai_card(car, roll[0])
+			var card: Dictionary = roll[0]
+			var max_rarity: int = _ai_card_max_rarity()
+			if int(card.get("rarity", 0)) > max_rarity:
+				card = SkillCardDatabase.build_card(String(card["id"]), max_rarity)
+			car.card_manager.apply_card(card, car)
+			_announce_ai_card(car, card)
 
 
 ## Oyuncunun hemen önündeki / arkasındaki rakip kart alırsa kısa bildirim.
@@ -2890,3 +2903,19 @@ func _ai_driver_stats(entry: Dictionary) -> Dictionary:
 	stats["driver_overtake_cooldown_mult"] = float(b["overtake_cooldown_mult"])
 	stats["driver_tire_wear_mult"] = float(b["tire_wear_mult"])
 	return stats
+
+
+## Zorluk ilerlemesi 0..1: kariyerde aşama, diğer yarışlarda oyuncunun ligi.
+func _difficulty_progress() -> float:
+	if String(race_config.get("race_type", "")) == "career" and not _career_stage_data.is_empty():
+		return clampf(float(int(_career_stage_data["stage"]) - 1) / float(CareerDatabase.TOTAL_STAGES - 1), 0.0, 1.0)
+	var last: int = maxi(LeagueManager.get_league_count() - 1, 1)
+	return clampf(float(GameState.get_current_league_index()) / float(last), 0.0, 1.0)
+
+
+func _ai_card_chance() -> float:
+	return lerpf(AI_CARD_CHANCE_START, AI_CARD_CHANCE_END, _difficulty_progress())
+
+
+func _ai_card_max_rarity() -> int:
+	return roundi(lerpf(float(AI_CARD_RARITY_START), float(AI_CARD_RARITY_END), _difficulty_progress()))

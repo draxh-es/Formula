@@ -14,6 +14,8 @@ const NORMAL_OVERTAKE_COINS: int = 15
 const NORMAL_OVERTAKE_CAP: int = 150
 const NORMAL_FASTEST_LAP_COINS: int = 60
 const NORMAL_DIAMONDS: Array[int] = [6, 4, 2]
+## Kariyer yarışı para çarpanı: 1 + bu · (aşama − 1)  (2026-11-29 kariyer dengesi).
+const CAREER_COIN_GROWTH: float = 0.05
 
 const GP_OVERTAKE_COINS: int = 25
 const GP_OVERTAKE_CAP: int = 500
@@ -23,7 +25,7 @@ static var _rng: RandomNumberGenerator = null
 
 
 ## race_summary: {mode: "normal" | "gp" (ya da "grand_prix"), finish_position, car_count, total_laps,
-##                overtake_count, had_fastest_lap}
+##                overtake_count, had_fastest_lap, career_stage (kariyer yarışında aşama, yoksa 0)}
 ## vip_bonuses: GameState.get_vip_bonuses() (coin_multiplier)
 ## league_data: GameState.get_current_league() (reward_multiplier)
 ## Dönen: {base_coins, overtake_coins, fastest_lap_coins, league_bonus_coins, vip_bonus_coins,
@@ -76,6 +78,18 @@ static func calculate_rewards(race_summary: Dictionary, vip_bonuses: Dictionary,
 				crates.append("driver_standard")
 		elif generator.randf() < 0.45:
 			crates.append("part_standard")
+
+	# Kariyer yarışı: para aşamayla artar, parça kutusu bölümün kariyer kutusudur (daha yüksek seviye).
+	var career_stage: int = int(race_summary.get("career_stage", 0))
+	if not is_gp and career_stage > 0:
+		var career_crate: String = CrateManager.get_career_crate_id(CareerDatabase.get_chapter_index(career_stage))
+		for i: int in range(crates.size()):
+			if crates[i] == "part_standard":
+				crates[i] = career_crate
+		var stage_mult: float = 1.0 + CAREER_COIN_GROWTH * float(career_stage - 1)
+		base_coins = roundi(float(base_coins) * stage_mult)
+		overtake_coins = roundi(float(overtake_coins) * stage_mult)
+		fastest_lap_coins = roundi(float(fastest_lap_coins) * stage_mult)
 
 	var raw_total: int = base_coins + overtake_coins + fastest_lap_coins
 	var league_multiplier: float = maxf(float(league_data.get("reward_multiplier", 1.0)), 0.0)
