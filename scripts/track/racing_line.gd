@@ -34,6 +34,12 @@ var lats: PackedFloat32Array = PackedFloat32Array()   # normalize, örnek başı
 var spacing: float = 7.0
 var count: int = 0
 var total_length: float = 0.0
+## Son kademenin geometrisi (yerel ideal yol çözücüsü — LocalIdealPath — aynı ızgarayı kullanır).
+var geo_cx: PackedFloat32Array = PackedFloat32Array()
+var geo_cz: PackedFloat32Array = PackedFloat32Array()
+var geo_rx: PackedFloat32Array = PackedFloat32Array()
+var geo_rz: PackedFloat32Array = PackedFloat32Array()
+var geo_w: PackedFloat32Array = PackedFloat32Array()
 
 
 static func get_for(spline: TrackSpline) -> RacingLine:
@@ -139,6 +145,11 @@ func _build(spline: TrackSpline) -> void:
 				var best: float = (big_w * n_curv + lambda_ * (n[im1] + n[ip1])) / (big_w + 2.0 * lambda_)
 				n[i] = clampf(n[i] + RELAXATION * (best - n[i]), -bound, bound)
 		previous = n
+		geo_cx = cx
+		geo_cz = cz
+		geo_rx = rx
+		geo_rz = rz
+		geo_w = w
 		previous_spacing = step
 
 	# Son kademe (≈7 m) → normalize lat.

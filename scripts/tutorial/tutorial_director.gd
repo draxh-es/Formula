@@ -122,6 +122,11 @@ func _process(delta: float) -> void:
 		return
 	var dt: float = minf(delta, 0.05)
 	_t += dt
+	# Kasıtlı çizgi dışı derslerde (direksiyon şeritleri, kerb) otomatik pilot ideal yolu varsaymasın:
+	# oyuncu bilerek başka yere gidiyor → temkinli (direksiyon) tahmini.
+	if _player != null:
+		var lesson_id: String = String(_lesson.get("id", ""))
+		_player.conservative_prediction = lesson_id == "steer" or lesson_id == "kerb"
 	if _state == "passed":
 		_passed_timer -= dt
 		if _passed_timer <= 0.0:

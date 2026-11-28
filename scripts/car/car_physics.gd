@@ -157,6 +157,8 @@ static var _shared: CarPhysics = null
 @export var reach_preview_time: float = 0.45
 ## Ulaşılabilir tahmin yalnız araç yarış çizgisine bu kadar (m) yakınken kullanılır.
 @export var reach_error_max: float = 1.2
+## Manuel oyuncu: tahmini yol = aracın bulunduğu noktadan yerel ideal yol (LocalIdealPath). false: ulaşılabilir / eski tahmin.
+@export var local_ideal_path: bool = true
 ## Yan yana araç kısıtının geçerli olduğu ileri mesafe (m).
 @export var side_block_window: float = 45.0
 @export_group("Yatay Sürtünme (Scrub)")
@@ -368,6 +370,13 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 		plan_err0 = n - plan.get_planned_lat(d0) * usable
 	# Sollama / savunma manevrasındaki araç (kayma değişebilir) eski temkinli tahmini kullanır.
 	var use_pe: bool = plan != null and plan_error_decay and absf(plan_err0) <= plan_error_max and absf(plan.get_plan_offset()) < plan_offset_max
+	# Yerel ideal yol (manuel oyuncu): aracın bulunduğu noktadan en iyi yol (LocalIdealPath, F1Car her tick günceller).
+	# "Her zaman en hızlı yol": çizgiye geçiş adayının yerini alır; mevcut gidişat yalnız daha hızlıysa seçilir.
+	# Oyuncu yoldan saparsa sonucu fizik belirler (understeer / savrulma).
+	var use_local: bool = local_ideal_path and heading_model and plan == null and car.is_player \
+			and car.local_ideal != null and car.local_ideal.is_ready() and not car.conservative_prediction
+	if use_local:
+		line_candidate = true
 	var passes: Array[bool] = [false]
 	if line_candidate:
 		passes = [true, false]
@@ -398,7 +407,9 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 		var p_corner: float = top
 
 		for k: int in range(1, count + 2):
-			if pass_follow:
+			if pass_follow and use_local:
+				n = car.local_ideal.get_lat_m(d0 + float(k) * step)
+			elif pass_follow:
 				for _s: int in range(substeps):
 					travelled += speed * h
 					var aim_d: float = d0 + travelled + speed * reach_preview_time

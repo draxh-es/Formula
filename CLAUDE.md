@@ -358,3 +358,26 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   Hungaroring 70.2 / 28 → manuelde Atak gerçek risk. Oto çizgi + Atak (Gerçekçi): Monaco 59.0 / 3 savrulma,
   Silverstone 79.6 / 12, Hungaroring 67.1 / 3 → oto çizgide Atak hâlâ neredeyse risksiz (tahmin isabetli).
   Öğretici bot 12/12 geri sarmasız (yumuşak direksiyon bot taşmasını da düzeltti).
+
+## YEREL İDEAL YOL — "HER ZAMAN EN HIZLI YOL" (ideal-yol dalı = atak-denge + bu, 2026-11-28)
+- Sorun (ölçüm `_tmp_test/str.gd`, 4 strateji: ideal / içten gir-dıştan çık / iç-iç / hep dışta + `teori` modu):
+  manuel oyuncuda otomatik pilot "girdiğin çizgiden çıkarsın" varsayıyordu → içten girip dıştan çıkan, teoride idealden
+  0.05–0.5 sn yavaşken oyunda 2–2.5 sn yavaştı; Silverstone'da "hep dışta" idealden bile hızlı çıkıyordu (tahmin kusuru).
+- Kullanıcı kararı: oyun her zaman en hızlı yolu varsayar; otomatik açılma yok; oyuncu sapar (ör. iç-iç) ise sonucu
+  fizik belirler (understeer / savrulma / spin).
+- `scripts/track/local_ideal_path.gd` (`LocalIdealPath`): RacingLine'ın en az eğrilik Gauss-Seidel güncellemesi,
+  aracın önündeki 40 noktalık (~7 m ızgara, ~275 m) açık uçlu bölümde: ilk iki nokta aracın konumu + yönü (yanal hız / hız),
+  son iki nokta global çizgi; |n| ≤ max_lat; ilk 45 m yan yana araç bandı. Her tick sıcak başlangıçla 8 iterasyon
+  (başlangıçta 160; uç sapması > 2.5 m → 40). Ölçüm: ort. 0.35 ms / tick (en kötü 5–9.5 ms, yarış başı tam çözüm).
+  `RacingLine` son kademe geometrisini (`geo_cx/cz/rx/rz/w`) saklar.
+- `F1Car._update_local_ideal()` (oyuncu, plan yok) → `CarPhysics.compute_target_speed`: `local_ideal_path` (true)
+  iken manuel oyuncuda çizgiye-geçiş adayı yerine yerel ideal yol; mevcut gidişat yalnız daha hızlıysa. F4 seçilen yolu gösterir.
+  `F1Car.conservative_prediction` → eski tahmin; öğretici direksiyon + kerb derslerinde açık (kasıtlı çizgi dışı).
+- 1x (manuel klavye botu, Hafif; önce → sonra): Silverstone ideal 83.2 → 82.1, içten-dıştan 85.3 → 82.6, iç-iç 88.3 → 84.6
+  (6 savrulma), hep dışta 80.9 → 83.3 (4 pist dışı); Hungaroring ideal 70.6 → 70.9, içten-dıştan 73.0 → 69.9, iç-iç 76.2 →
+  72.4 (6 savrulma), hep dışta 76.5 → 79.0 (9 pist dışı); Monza ideal 74.3 → 75.0, içten-dıştan 76.2 → 73.4, iç-iç 77.8 →
+  74.5 (4 savrulma), hep dışta 75.9 → 79.2 (4 pist dışı). (İdeal çizgiyi izleyen BOT bazı pistlerde içten-dıştan botundan
+  yavaş: bot ileriye nişanla çizgiyi kesiyor — bot kusuru.)
+  Manuel bot: Monaco 62.5 (pist dışı 3 → 0), Silverstone 82.3, Hungaroring 70.8; Gerçekçi Monaco 62.7 / 2 savrulma (önce 8);
+  manuel + Atak Gerçekçi Monaco 63.8 → 61.2 (spin 1 → 0, pist dışı 8 → 1, 38 savrulma). Oto çizgi + Atak, AI, GP 22/22
+  değişmedi; öğretici 12/12 geri sarmasız.

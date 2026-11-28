@@ -258,6 +258,10 @@ var tutorial_parked: bool = false
 const SIDE_BLOCK_LONG: float = 7.0
 const SIDE_BLOCK_LAT: float = 4.5
 const SIDE_BLOCK_GAP: float = 2.4
+## Manuel oyuncu: aracın bulunduğu noktadan yerel ideal yol (otomatik pilot hızı buna göre seçer).
+var local_ideal: LocalIdealPath = null
+## true: yerel ideal yol yerine temkinli (direksiyon) tahmini (öğretici gibi özel durumlar için).
+var conservative_prediction: bool = false
 var side_block_left: float = -INF
 var side_block_right: float = INF
 ## Otomatik pilotun son tahmini yolu (F4 görseli): normalize lat dizisi, başlangıç mesafesi, adım, viraj limitli mi.
@@ -1251,6 +1255,8 @@ func _update_on_track(dt: float) -> void:
 	# deterministik); aradaki tick'te son hedef kullanılır. Oyuncu her tick hesaplar.
 	_target_tick += 1
 	var physics_target: float = _cached_physics_target
+	if is_player:
+		_update_local_ideal()
 	if is_player or _cached_physics_target < 0.0 or (_target_tick + grid_position) % 2 == 0:
 		physics_target = physics.compute_target_speed(self, corner_scale, mech_grip, aero, decel, top, dt * (1.0 if is_player else 2.0))
 		_cached_physics_target = physics_target
@@ -2116,3 +2122,14 @@ static func keyboard_soft_curve(hold: float) -> float:
 	if hold < KEY_SOFT_T0:
 		return KEY_SOFT_START * hold / KEY_SOFT_T0
 	return minf(KEY_SOFT_START + (1.0 - KEY_SOFT_START) * (hold - KEY_SOFT_T0) / maxf(key_soft_full - KEY_SOFT_T0, 0.01), 1.0)
+
+
+## Yerel ideal yol: manuel oyuncu (direksiyon planı yok) için her tick birkaç iterasyon (LocalIdealPath).
+func _update_local_ideal() -> void:
+	if not physics.local_ideal_path or not physics.heading_model or get_steering_plan() != null or conservative_prediction:
+		return
+	if local_ideal == null:
+		local_ideal = LocalIdealPath.new()
+		local_ideal.setup(RacingLine.get_for(spline), get_usable_half_width())
+	var slope: float = lateral_velocity / maxf(current_speed, 5.0)
+	local_ideal.update(distance_on_track, lateral_pos * get_usable_half_width(), slope, side_block_left, side_block_right)
