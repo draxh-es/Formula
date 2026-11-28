@@ -32,6 +32,8 @@ const LINE_USAGE_ROOKIE: float = 0.55
 ## Direksiyon kontrolü: hedefe ileri bakış süresi (sn) ve konum hatası kazancı (1/sn).
 const PREVIEW_TIME: float = 0.35
 const LATERAL_GAIN: float = 1.6
+## Yön modeli: istenen yanal hıza oturma süresi (sn) — dönüş komutu = (istenen - şu an) / (ivme · τ).
+static var steer_tau: float = 0.18
 
 const OVERTAKE_SCAN_MIN: float = 5.0
 const OVERTAKE_SCAN_MAX: float = 42.0
@@ -233,7 +235,11 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 	#   istenen v_yatay = çizgi eğimi · hız (ileri besleme) + konum hatası · kazanç
 	# Fizik lateral_velocity'yi steer · azami_yatay_hız değerine sınırlı ivmeyle taşır; bu yüzden
 	# steer = istenen / azami vermek yatay hızı yumuşakça hedefe oturtur.
-	var max_lat: float = car.physics.max_lateral_speed(car.current_speed) * car.get_agility_mult()
+	var phys: CarPhysics = car.physics
+	var max_lat: float = phys.max_lateral_speed(car.current_speed) * car.get_agility_mult()
+	if phys.heading_model:
+		# Yön modeli: yanal hız sınırı açıya bağlı; AI yine de sakin kalsın (en fazla ~%70'i).
+		max_lat = maxf(max_lat, car.current_speed * sin(phys.max_heading) * 0.7)
 	if max_lat < 0.1:
 		return 0.0
 	var error_m: float = (target - car.lateral_pos) * usable
@@ -241,9 +247,21 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 	# Sollama / savunma hedefi çizgiden uzaklaştıkça çizginin eğimine daha az uyulur.
 	feed_forward *= clampf(1.0 - absf(target - line_target) * 2.0, 0.0, 1.0)
 	var desired: float = clampf(feed_forward + error_m * LATERAL_GAIN, -max_lat, max_lat)
-	if absf(error_m) < 0.1 and absf(desired) < 0.3:
-		return 0.0
-	var steer: float = clampf(desired / max_lat, -1.0, 1.0)
+	var steer: float
+	if phys.heading_model:
+		# Yön modeli: direksiyon = yanal ivme. İstenen yanal hıza STEER_TAU sürede oturacak dönüş komutu;
+		# hedef hızı korurken direksiyon yardımı yanal hızı söndürmesin (hold_lateral).
+		var control: float = phys.grass_lateral_control if car.surface == CarPhysics.Surface.GRASS else 1.0
+		var accel: float = maxf(phys.steer_accel(car.current_speed, car.get_agility_mult(), control), 0.1)
+		car.controls.hold_lateral = absf(desired) > 0.3
+		steer = clampf((desired - car.lateral_velocity) / (accel * steer_tau), -1.0, 1.0)
+		if absf(error_m) < 0.1 and absf(desired) < 0.3:
+			car.controls.hold_lateral = false
+			return 0.0
+	else:
+		if absf(error_m) < 0.1 and absf(desired) < 0.3:
+			return 0.0
+		steer = clampf(desired / max_lat, -1.0, 1.0)
 
 	# turn-physics: ön lastikler kayarken (understeer) yayı daha da daraltma — direksiyonu aç.
 	# Sola dönüşte (path_curvature > 0) iç taraf sol (-).

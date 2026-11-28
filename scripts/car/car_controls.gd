@@ -15,6 +15,9 @@ var brake: float = 0.0
 var steer: float = 0.0
 ## Oyuncu "Yavaşla" tuşunu basılı tutuyor (düzlükte birinin arkasına geçmek için).
 var manual_slow: bool = false
+## Yön modeli: true ise direksiyon nötrken yanal hız söndürülmez (AI / oto çizgi istediği yanal hızı korur).
+## Oyuncu A/D bırakınca false → direksiyon yardımı aracı pist yönüne hizalar.
+var hold_lateral: bool = false
 
 
 func reset() -> void:
@@ -22,3 +25,4 @@ func reset() -> void:
 	brake = 0.0
 	steer = 0.0
 	manual_slow = false
+	hold_lateral = false

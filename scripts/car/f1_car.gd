@@ -204,6 +204,9 @@ var _line_driver: F1AIDriver = null
 const AUTO_LINE_MARGIN: float = 0.94
 ## Klavye direksiyonu kademeli: tam kırma ~0.13 sn, bırakma ~0.08 sn (kazara sert hareketi yumuşatır).
 const KEYBOARD_STEER_RATE: float = 7.5
+## Yön modeli: klavye daha yumuşak (direksiyon yanal ivme verdiği için ani basış yolu sert büker).
+static var keyboard_rate_heading: float = 3.0
+static var keyboard_release_heading: float = 5.0
 const KEYBOARD_STEER_RELEASE: float = 12.0
 var oversteer: CarOversteer = CarOversteer.new()
 var _manual_steer: float = 0.0
@@ -833,13 +836,17 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 	# Direksiyon: oyuncu girişi veya AI komutu (pit yolunda direksiyon kilitli).
 	var steer: float = 0.0
 	auto_line_steering = false
+	# Yön modeli: "yanal hızı koru" yalnızca AI / oto çizgi direksiyonu bu tick isterse açık.
+	controls.hold_lateral = false
 	if is_out_of_play():
 		steer = 0.0
 		_manual_steer = 0.0
 	elif is_player and not has_finished and input_enabled:
 		var axis: float = Input.get_axis("move_left", "move_right")
 		# Klavye: hedefe kademeli yaklaş (yön değiştirirken ve bırakırken hızlı, basarken ~0.13 sn).
-		var rate: float = KEYBOARD_STEER_RELEASE if absf(axis) < absf(_manual_steer) or signf(axis) != signf(_manual_steer) else KEYBOARD_STEER_RATE
+		var press_rate: float = keyboard_rate_heading if physics.heading_model else KEYBOARD_STEER_RATE
+		var release_rate: float = keyboard_release_heading if physics.heading_model else KEYBOARD_STEER_RELEASE
+		var rate: float = release_rate if absf(axis) < absf(_manual_steer) or signf(axis) != signf(_manual_steer) else press_rate
 		_manual_steer = move_toward(_manual_steer, axis, rate * dt)
 		steer = _manual_steer
 		# Otomatik yarış çizgisi: A/D basılı değilken direksiyonu çizgi sürücüsü verir.
@@ -1338,7 +1345,7 @@ func _update_transform(teleport: bool = true) -> void:
 		var lane: Vector3 = spline.get_pit_lane_position(distance_on_track)
 		lane.y = world_position.y
 		world_position = world_position.lerp(lane, clampf(pit_blend, 0.0, 1.0))
-	var heading: float = clampf(atan2(get_total_lateral_velocity(), maxf(current_speed, 6.0)), -0.3, 0.3)
+	var heading: float = clampf(atan2(get_total_lateral_velocity(), maxf(current_speed, 6.0)), -0.4, 0.4)
 	var orient: Basis = Basis(Vector3.UP, -heading) * Basis.looking_at(forward, Vector3.UP)
 	var xf: Transform3D = Transform3D(orient, world_position)
 	if teleport:

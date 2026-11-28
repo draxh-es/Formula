@@ -129,6 +129,16 @@ static var _shared: CarPhysics = null
 @export var lateral_accel: float = 24.0
 ## Tuş bırakılınca yatay hızın sönme ivmesi (m/sn²).
 @export var lateral_release_decel: float = 30.0
+
+@export_group("Yön Modeli (A/D döndürür)")
+## true: direksiyon yanal ivme (dönüş) verir, yanal hız birikir (yarış çizgisi çizilebilir). false: eski kayma modeli.
+@export var heading_model: bool = true
+## Pist yönüne göre en büyük burun açısı (rad, ~20°): yanal hız üst sınırı v · sin(max_heading).
+@export var max_heading: float = 0.35
+## En küçük dönüş yarıçapı (m): düşük hızda direksiyon kilidi (yanal ivme ≤ v² / R).
+@export var min_turn_radius: float = 9.0
+## Direksiyon yardımı: A/D bırakınca yanal hızın sönme ivmesi (m/sn²) — yön modelinde daha yumuşak.
+@export var heading_release_decel: float = 20.0
 @export_group("Yatay Sürtünme (Scrub)")
 ## Yatay hareket lastikleri yana sürter (scrub): boyuna yavaşlatıcı ivme = k · v_yatay²  (m/sn²).
 ## v_yatay, aracın GERÇEK yatay hızıdır: (lat - önceki_lat) · yarı_genişlik / dt (understeer kayması hariç;
@@ -282,7 +292,7 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	var control: float = grass_lateral_control if car.surface == Surface.GRASS else 1.0
 	var max_lat: float = max_lateral_speed(car.current_speed) * agility * control
 	var accel: float = lateral_accel * agility * control
-	var release: float = lateral_release_decel * agility * control
+	var release: float = (heading_release_decel if heading_model else lateral_release_decel) * agility * control
 	var limit_pos: float = spline.get_track_limit_lateral(d0, 1.0) * usable
 	var limit_neg: float = -spline.get_track_limit_lateral(d0, -1.0) * usable
 	var steering: bool = absf(steer) > 0.02
@@ -329,7 +339,12 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 		if not settled:
 			for _s: int in range(substeps):
 				if steering and t < steer_hold_time:
-					lat_v = move_toward(lat_v, steer * max_lat, accel * h)
+					if heading_model:
+						# Yön modeli: direksiyon = yanal ivme; yanal hız yön açısı sınırına kadar birikir.
+						var cap_h: float = speed * sin(max_heading)
+						lat_v = clampf(lat_v + steer * steer_accel(speed, agility, control) * h, -cap_h, cap_h)
+					else:
+						lat_v = move_toward(lat_v, steer * max_lat, accel * h)
 				else:
 					lat_v = move_toward(lat_v, 0.0, release * h)
 				n += lat_v * h
@@ -452,11 +467,16 @@ func scrub_coefficient(spline: TrackSpline, dist: float) -> float:
 
 ## Sürtünme ivmesi (m/sn², pozitif = yavaşlatır): k · v_yatay².
 func scrub_decel(k: float, lateral_speed: float) -> float:
+	# Yön modelinde yanal hareket kayma değil dönüştür (bedelini yol eğriliği / tutuş öder) → sürtünme yok.
+	if heading_model:
+		return 0.0
 	return k * lateral_speed * lateral_speed
 
 
 ## Geçici hız tavanı: hedef · (1 - c · max(|v_yatay| - ölü_bölge, 0)), en az hedef · taban.
 func scrub_speed_cap(target: float, lateral_speed: float) -> float:
+	if heading_model:
+		return target
 	var excess: float = maxf(absf(lateral_speed) - scrub_cap_deadzone, 0.0)
 	return target * clampf(1.0 - scrub_cap_c * excess, scrub_cap_floor, 1.0)
 
@@ -488,14 +508,26 @@ func step_lateral(car: F1Car, dt: float, corner_scale: float, mech_grip: float, 
 	var control: float = grass_lateral_control if car.surface == Surface.GRASS else 1.0
 	var steer: float = car.controls.steer
 
-	# 1) Direksiyon: hedef yatay hıza sınırlı ivmeyle yaklaş (tuş bırakılınca söner, merkeze çekmez).
-	var max_lat: float = max_lateral_speed(speed) * agility * control
-	if absf(steer) > 0.02:
-		car.lateral_velocity = move_toward(car.lateral_velocity, steer * max_lat, lateral_accel * agility * control * dt)
+	# 1) Direksiyon.
+	if heading_model:
+		# Yön modeli: A/D aracı DÖNDÜRÜR. Direksiyon = yanal ivme (yol eğriliği × v²); yanal hız = v · sin(yön açısı)
+		# birikir, üst sınır yön açısı max_heading. Düşük hızda direksiyon kilidi (en küçük dönüş yarıçapı).
+		# Tuş bırakılınca direksiyon yardımı aracı pist yönüne hizalar (yanal hız söner).
+		var lat_cap: float = maxf(speed, 1.0) * sin(max_heading)
+		if absf(steer) > 0.02:
+			car.lateral_velocity = clampf(car.lateral_velocity + steer * steer_accel(speed, agility, control) * dt, -lat_cap, lat_cap)
+		elif not car.controls.hold_lateral:
+			car.lateral_velocity = move_toward(car.lateral_velocity, 0.0, heading_release_decel * agility * control * dt)
+		car.lateral_velocity = clampf(car.lateral_velocity, -lat_cap, lat_cap)
 	else:
-		car.lateral_velocity = move_toward(car.lateral_velocity, 0.0, lateral_release_decel * agility * control * dt)
-	var cap: float = lateral_speed_peak * 1.2 * agility
-	car.lateral_velocity = clampf(car.lateral_velocity, -cap, cap)
+		# Eski kayma modeli: hedef yatay hıza sınırlı ivmeyle yaklaş (tuş bırakılınca söner, merkeze çekmez).
+		var max_lat: float = max_lateral_speed(speed) * agility * control
+		if absf(steer) > 0.02:
+			car.lateral_velocity = move_toward(car.lateral_velocity, steer * max_lat, lateral_accel * agility * control * dt)
+		else:
+			car.lateral_velocity = move_toward(car.lateral_velocity, 0.0, lateral_release_decel * agility * control * dt)
+		var cap: float = lateral_speed_peak * 1.2 * agility
+		car.lateral_velocity = clampf(car.lateral_velocity, -cap, cap)
 
 	# 2) Understeer: istenen yay için gereken yanal ivme lastiğin sınırını aşıyorsa
 	#    fazla = v² · |κ| - mu_etkin · g. Aracın gerçek yolu daha geniş bir yaydır; fark,
@@ -567,3 +599,8 @@ func step_longitudinal(car: F1Car, dt: float, top: float, accel_now: float, brak
 ## Yüzeye göre motor çekişi (çimde patinaj).
 func get_traction(surface: int) -> float:
 	return grass_traction if surface == Surface.GRASS else 1.0
+
+
+## Yön modeli: tam direksiyonda yanal ivme (m/sn²) — çeviklik ve çim kontrolüyle; düşük hızda kilit (v² / R_min).
+func steer_accel(speed: float, agility: float, control: float) -> float:
+	return minf(lateral_accel * agility * control, maxf(speed * speed, 1.0) / maxf(min_turn_radius, 1.0))

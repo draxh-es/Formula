@@ -233,3 +233,18 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   ~5.4 sn (Monaco) fren yaptığı için tur etkisi küçük (Monza ±0, Monaco −0.33 sn) → tasarım kararı bekliyor.
   Tetiklemeli / koşullu kartlar (Sollama İvmesi, Yakın Takip, Yarış Ritmi) 8 araçlı yarışta devreye giriyor.
   Kart + koridor + DRS kolayca 1.16x dinamik tavana çarpıyor (fazlası boşa gider).
+
+## YÖN MODELİ — A/D ARACI DÖNDÜRÜR (yon-surus dalı, 2026-11-28)
+- `CarPhysics.heading_model` (varsayılan true): direksiyon artık hedef yanal hız değil **yanal ivme** (dönüş) verir;
+  yanal hız birikir, üst sınır `v · sin(max_heading 0.35)`; düşük hızda kilit `steer_accel = min(lateral_accel·çeviklik, v²/min_turn_radius 9 m)`.
+  A/D bırakınca direksiyon yardımı yanal hızı `heading_release_decel` (20 m/sn²) ile söndürür (pist yönüne hizalar);
+  AI / oto çizgi istediği yanal hızı korurken `controls.hold_lateral = true` (her tick F1Car sıfırlar).
+  Yatay sürtünme (scrub) yön modelinde kapalı (yanal hareket kayma değil dönüş). Klavye rampası yön modelinde
+  `F1Car.keyboard_rate_heading` 3.0 / `keyboard_release_heading` 5.0. AI: `F1AIDriver.steer_tau` 0.18 sn.
+  Otomatik pilot tahmini de aynı dönüş modelini kullanır. false → eski kayma modeli (karşılaştırma için korunur).
+- Yol eğriliği analitik (ofset κ/(1+κn) − n''), yarış çizgisi Catmull-Rom (deney dalından alındı).
+- Ölçümler (Elit AI, 3 tur): yeni model Monaco ~−1.5 sn, Silverstone −0.8, Hungaroring −2.5 sn; AI pist dışı eskiyle
+  denk (Monaco ort. 18 / eski 20, Marina Bay 7 / eski 5, oynama ±5). 10 pist + 22 araç GP: herkes bitiriyor.
+  Klavye botu Gerçekçi savrulma: Monaco 3 spin (eski 3), Silverstone 0 (eski 0), Hungaroring 3 (eski 1).
+  Öğretici bot 12/12. Geniş (tam genişlik) çizgi bu modelde de daha hızlı DEĞİL → kalan sebep pist geometrisi
+  (virajlar kısa, keskin kırılmalar); çizgi ayarı mu 0.02 / weight_floor 0.03 korundu.
