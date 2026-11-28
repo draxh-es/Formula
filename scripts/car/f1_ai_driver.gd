@@ -33,6 +33,12 @@ const LINE_USAGE_ROOKIE: float = 0.55
 const PREVIEW_TIME: float = 0.35
 const LATERAL_GAIN: float = 1.6
 ## Yön modeli: istenen yanal hıza oturma süresi (sn) — dönüş komutu = (istenen - şu an) / (ivme · τ).
+## Plan kaymasının çizgi sınırının ötesine çıkabileceği pay (normalize).
+static var plan_edge_extra: float = 0.0
+## Takip yasası v2 (hata şu anki noktaya göre + eğim/eğrilik ileri beslemesi). false: eski (ileriye nişan).
+static var tracking_v2: bool = true
+## v2 konum hatası kazancı (1/sn).
+static var tracking_gain: float = 2.5
 static var steer_tau: float = 0.18
 
 const OVERTAKE_SCAN_MIN: float = 5.0
@@ -131,7 +137,9 @@ func has_plan() -> bool:
 
 ## Mesafedeki planlanan normalize yatay konum (yarış çizgisi · beceri + sollama/savunma kayması).
 func get_planned_lat(dist: float) -> float:
-	return clampf(_plan_line.get_lat_at(dist) * line_usage + _plan_offset, -0.92, 0.92)
+	# Kayma çizgiyi pist kenarının ötesine itmesin (geniş çizgi zaten kenara yakın).
+	var edge: float = minf(RacingLine.max_lat + plan_edge_extra, 0.92)
+	return clampf(_plan_line.get_lat_at(dist) * line_usage + _plan_offset, -edge, edge)
 
 
 ## -1.0 (tam sol) .. +1.0 (tam sağ) direksiyon komutu.
@@ -253,9 +261,25 @@ func compute_steer_input(car: F1Car, all_cars: Array[F1Car], spline: TrackSpline
 		# hedef hızı korurken direksiyon yardımı yanal hızı söndürmesin (hold_lateral).
 		var control: float = phys.grass_lateral_control if car.surface == CarPhysics.Surface.GRASS else 1.0
 		var accel: float = maxf(phys.steer_accel(car.current_speed, car.get_agility_mult(), control), 0.1)
-		car.controls.hold_lateral = absf(desired) > 0.3
-		steer = clampf((desired - car.lateral_velocity) / (accel * steer_tau), -1.0, 1.0)
-		if absf(error_m) < 0.1 and absf(desired) < 0.3:
+		var ff_accel: float = 0.0
+		if tracking_v2:
+			# Takip yasası v2: hata çizginin ŞU ANKİ noktasına göre (ileriye nişan almak kıvrılan çizgide
+			# virajı keser), ileri besleme hem eğim (yanal hız = n'·v) hem eğrilik (yanal ivme = n''·v²).
+			var off: float = target - line_target
+			var v: float = car.current_speed
+			var w: float = line_usage * usable
+			var line_now: float = line.get_lat_at(my_distance) * line_usage + off
+			var slope_now: float = line.get_slope_at(my_distance)
+			var slope_ahead: float = line.get_slope_at(my_distance + 2.0)
+			var slope_behind: float = line.get_slope_at(my_distance - 2.0)
+			var err_now: float = (line_now - car.lateral_pos) * usable
+			var ff_v: float = slope_now * w * v * clampf(1.0 - absf(off) * 2.0, 0.0, 1.0)
+			ff_accel = (slope_ahead - slope_behind) / 4.0 * w * v * v * clampf(1.0 - absf(off) * 2.0, 0.0, 1.0)
+			desired = clampf(ff_v + err_now * tracking_gain, -max_lat, max_lat)
+			error_m = err_now
+		car.controls.hold_lateral = absf(desired) > 0.3 or absf(ff_accel) > 0.5
+		steer = clampf((desired - car.lateral_velocity) / (accel * steer_tau) + ff_accel / accel, -1.0, 1.0)
+		if absf(error_m) < 0.1 and absf(desired) < 0.3 and absf(ff_accel) < 0.5:
 			car.controls.hold_lateral = false
 			return 0.0
 	else:
@@ -364,3 +388,8 @@ func evaluate_gp_pit_decision(car: F1Car, total_laps: int, current_flag: int = 0
 	if not car.has_satisfied_two_compound_rule() and next_compound == car.tire_compound:
 		next_compound = GameConstants.TireCompound.HARD if car.tire_compound != GameConstants.TireCompound.HARD else GameConstants.TireCompound.MEDIUM
 	car.request_pit(next_compound)
+
+
+## Şu anki sollama / savunma kayması (normalize; 0 = yarış çizgisinde).
+func get_plan_offset() -> float:
+	return _plan_offset

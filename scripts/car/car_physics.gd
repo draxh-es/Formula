@@ -81,6 +81,14 @@ static var _shared: CarPhysics = null
 @export var steer_hold_time: float = 0.4
 ## AI: tahmin bu mesafe içinde (m) direksiyon tahmininden AI'ın planladığı çizgiye geçer.
 @export var plan_blend_distance: float = 20.0
+## Plan izleyen araç (AI / oto çizgi) tahmini: true = planlanan çizgi + sönen sapma; false = eski (direksiyonu sürdür + harmanla).
+@export var plan_error_decay: bool = true
+## Başlangıç sapmasının söndüğü en kısa mesafe (m); hızla uzar (0.7 sn yol), yumuşak (smoothstep) sönüm.
+@export var plan_error_distance: float = 30.0
+## Bu sapmadan (m) uzaktaki araç (sollama manevrası, trafik) eski temkinli tahmine döner.
+@export var plan_error_max: float = 1.2
+## Bu plan kaymasından (normalize) büyükse (sollama / savunma) eski temkinli tahmin.
+@export var plan_offset_max: float = 0.1
 ## Otomatik pilot limit hızın bu oranını hedefler (küçük güvenlik payı).
 @export var target_margin: float = 0.97
 ## Fren zarfında kullanılan fren oranı (sürtünme çemberi ayrıca hesaba katılır; < 1 ek güvenlik payı).
@@ -146,6 +154,8 @@ static var _shared: CarPhysics = null
 ## Tahmindeki sürücünün dönüş ivmesi payı (gerçek sürücü tam kırmaz) ve bakış süresi (sn).
 @export var reach_accel_share: float = 0.8
 @export var reach_preview_time: float = 0.45
+## Ulaşılabilir tahmin yalnız araç yarış çizgisine bu kadar (m) yakınken kullanılır.
+@export var reach_error_max: float = 1.2
 ## Yan yana araç kısıtının geçerli olduğu ileri mesafe (m).
 @export var side_block_window: float = 45.0
 @export_group("Yatay Sürtünme (Scrub)")
@@ -343,12 +353,20 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	if reachable_prediction and heading_model and plan == null and car.is_player:
 		reach_line = RacingLine.get_for(spline)
 		var line_now: float = reach_line.get_lat_at(d0 + speed * 0.5) * usable
-		line_candidate = not steering or signf(steer) == signf(line_now - n)
+		# Çizgiden uzaktaki araç için çizgiye geçiş tahmini fazla iyimser (gerçekte sert direksiyon yolu keskinleştirir):
+		# yalnız çizgiye yakınken (reach_error_max) aday.
+		var line_err: float = absf(reach_line.get_lat_at(d0) * usable - n)
+		line_candidate = line_err <= reach_error_max and (not steering or signf(steer) == signf(line_now - n))
 	var side_lo: float = maxf(car.side_block_left, limit_neg)
 	var side_hi: float = minf(car.side_block_right, limit_pos)
 	var reach_accel: float = steer_accel(speed, agility, control) * reach_accel_share
 	var reach_cap: float = speed * sin(max_heading) * 0.85
 
+	var plan_err0: float = 0.0
+	if plan != null:
+		plan_err0 = n - plan.get_planned_lat(d0) * usable
+	# Sollama / savunma manevrasındaki araç (kayma değişebilir) eski temkinli tahmini kullanır.
+	var use_pe: bool = plan != null and plan_error_decay and absf(plan_err0) <= plan_error_max and absf(plan.get_plan_offset()) < plan_offset_max
 	var passes: Array[bool] = [false]
 	if line_candidate:
 		passes = [true, false]
@@ -392,7 +410,7 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 					lat_v = move_toward(lat_v, desired, reach_accel * h)
 					n = clampf(n + lat_v * h, lo if lo < hi else limit_neg, hi if lo < hi else limit_pos)
 			# Tahmini yatay hareket (oturduysa ofset sabit, entegrasyon atlanır).
-			elif not settled:
+			elif not settled and not (use_pe):
 				for _s: int in range(substeps):
 					if steering and t < steer_hold_time:
 						if heading_model:
@@ -415,7 +433,13 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 			spline.get_fine_frame(d0 + float(k) * step, centers, rights, k)
 			# AI: tahmin kendi planına (yarış çizgisi) ~plan_blend_distance içinde geçer; oyuncu: direksiyon tahmini.
 			var predicted: float = n
-			if plan != null:
+			if use_pe:
+				# Plan izleyen araç: yol = plan + başlangıç sapması (mesafeyle doğrusal söner). Direksiyonun
+				# anlık değerini sürdürmek, çizgiyi izlemek için sürekli dönen araçta yolu olduğundan keskin gösterir.
+				var s_dec: float = clampf(float(k) * step / maxf(plan_error_distance, speed * 0.7), 0.0, 1.0)
+				var decay: float = 1.0 - s_dec * s_dec * (3.0 - 2.0 * s_dec)
+				predicted = clampf(plan.get_planned_lat(d0 + float(k) * step) * usable + plan_err0 * decay, limit_neg, limit_pos)
+			elif plan != null:
 				var w: float = clampf(float(k) * step / plan_blend_distance, 0.0, 1.0)
 				predicted = clampf(lerpf(n, plan.get_planned_lat(d0 + float(k) * step) * usable, w), limit_neg, limit_pos)
 			p_lats[k] = predicted

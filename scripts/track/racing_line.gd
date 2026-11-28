@@ -11,20 +11,20 @@ extends RefCounted
 ## Diğer noktalar sabitken n(i) için kapalı çözüm (Gauss-Seidel + aşırı gevşetme):
 ##   A = P(i-2) - 2·P(i-1),  B = P(i-1) + P(i+1),  C = P(i+2) - 2·P(i+1)
 ##   P* = (2·w(i)·B - w(i-1)·A - w(i+1)·C) / W,   W = w(i-1) + 4·w(i) + w(i+1)
-##   n* = (P* - merkez) · sağ ;   n = (W · n* + λ · (n(i-1) + n(i+1))) / (W + 2λ),  |n| <= MAX_LAT
+##   n* = (P* - merkez) · sağ ;   n = (W · n* + λ · (n(i-1) + n(i+1))) / (W + 2λ),  |n| <= max_lat
 ## Yakınsamayı hızlandırmak için kabadan inceye 4 kademe (≈56 / 28 / 14 / 7 m) çözülür.
 ## Sonuç deterministiktir ve pist kimliğine göre önbelleğe alınır (yarış başına ~0.1–0.3 sn, bir kez).
 
 ## Çizginin kullanabileceği azami normalize yatay konum (asfalt sınırı 1.0; kayma payı bırakılır).
-const MAX_LAT: float = 0.85
+static var max_lat: float = 0.85
 ## Kademe: [örnek aralığı (m), iterasyon sayısı]
 const LEVELS: Array[Vector2] = [Vector2(56.0, 400.0), Vector2(28.0, 300.0), Vector2(14.0, 200.0), Vector2(7.0, 120.0)]
 ## Aşırı gevşetme katsayısı (1 = düz Gauss-Seidel).
 const RELAXATION: float = 1.4
 ## Yatay hareket cezası (sürekli enerji katsayısı, 1/m²). Büyük = daha düz, daha az savrulan çizgi.
-static var mu: float = 0.02
+static var mu: float = 0.0005
 ## Tam gaz alınan kıvrımlarda eğrilik ağırlığının tabanı (çizgi yine de pürüzsüz kalsın).
-static var weight_floor: float = 0.03
+static var weight_floor: float = 1.0
 ## Çizgi ara değerlemesi: true Catmull-Rom (pürüzsüz), false doğrusal (eski; karşılaştırma için).
 static var smooth_interpolation: bool = true
 
@@ -37,7 +37,7 @@ var total_length: float = 0.0
 
 
 static func get_for(spline: TrackSpline) -> RacingLine:
-	var key: String = "%s_%d_%.2f_%.5f_%.3f" % [spline.track_id, spline.get_sample_count(), spline.track_width, mu, weight_floor]
+	var key: String = "%s_%d_%.2f_%.5f_%.3f_%.3f_%.2f" % [spline.track_id, spline.get_sample_count(), spline.track_width, mu, weight_floor, TrackSpline.corner_tension, max_lat]
 	if _cache.has(key):
 		return _cache[key]
 	var line: RacingLine = RacingLine.new()
@@ -81,7 +81,7 @@ static func _corner_weight(spline: TrackSpline, dist: float) -> float:
 func _build(spline: TrackSpline) -> void:
 	total_length = spline.get_total_length()
 	var usable: float = spline.get_usable_half_width()
-	var bound: float = MAX_LAT * usable
+	var bound: float = max_lat * usable
 	var previous: PackedFloat32Array = PackedFloat32Array()
 	var previous_spacing: float = 0.0
 	for level: Vector2 in LEVELS:

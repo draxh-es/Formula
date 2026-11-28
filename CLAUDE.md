@@ -290,3 +290,32 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   Monza 75.81→75.73, Suzuka 84.81→84.78 (gürültü ±0.4). Önceki yon-surus ölçümleri (Monaco 64.5) açıktan gelen
   bedava hızı içeriyordu. Manuel klavye botu (ulaşılabilir tahmin): Monaco 63.6, Silverstone 83.1, Hungaroring 71.7;
   Gerçekçi savrulma Monaco 11 savrulma 0 spin, Silverstone 1 / 0.
+
+## GENİŞ YARIŞ ÇİZGİSİ + YENİ OTOMATİK PİLOT TAHMİNİ (viraj-yumusatma dalı, 2026-11-28)
+- **Viraj yumuşatma denendi, YAPILMADI:** `TrackSpline.corner_tension` (statik, 0.55 korunuyor) ile ölçüldü
+  (`_tmp_test/geo.gd`, yarışsız tur simülasyonu): yumuşatınca yarış çizgisinin merkeze göre kazancı AZALIYOR
+  (0.55: 1.43 sn → 0.75: 1.03 → 1.0: 0.43 sn; büyük yarıçapta geniş yayın göreli faydası küçülür) ve şikanlar
+  birleşiyor (Monza 8 viraj → 4). Kalibrasyon tur süresini zaten hedefe çeker.
+- **Asıl sebep yarış çizgisi + tahmin + takip:**
+  1) `RacingLine`: mu 0.02 → 0.0005, weight_floor 0.03 → 1.0 (klasik eşit ağırlıklı en az eğrilik çizgisi;
+     simülasyonda merkeze göre 5.8 sn / %7.8 kazanç, eski çizgi 1.4 sn). `max_lat` artık statik (0.85).
+  2) `CarPhysics.plan_error_decay` (true): plan izleyen araçta (AI / oto çizgi) tahmini yol = plan + başlangıç
+     sapması (smoothstep, max(30 m, 0.7 sn yol) içinde söner). Eski tahmin direksiyonun anlık değerini 0.4 sn
+     sürdürüyordu → çizgiyi izlemek için sürekli dönen araçta yol olduğundan keskin → gereksiz fren (geniş çizgi
+     oyunda 2.5 sn YAVAŞTI). Kapı: |sapma| > plan_error_max 1.2 m ya da |plan kayması| ≥ plan_offset_max 0.1
+     (sollama / savunma) → eski temkinli tahmin (ilk tur kalabalığında pist dışını önler).
+  3) `F1AIDriver.tracking_v2` (true): hata çizginin ŞU ANKİ noktasına göre (ileriye nişan virajı kesiyordu,
+     ort. sapma 0.8 m → 0.1 m), ileri besleme eğim (n'·v) + eğrilik (n''·v²); kazanç `tracking_gain` 2.5.
+     `plan_edge_extra` 0 (sollama kayması çizgi sınırının ötesine itmez).
+  4) Manuel oyuncu ulaşılabilir tahmini yalnız çizgiye `reach_error_max` 1.2 m yakınken (uzakta çizgiye sert geçiş
+     tahmini fazla iyimserdi: Monaco klavye botu 9 pist dışı).
+  5) Öğretici direksiyon dersi: dönüş yönü pistin geniş tarafına (araç sağ yarıda → A ile sola).
+- 1x ölçüm (en iyi tur) developer → bu dal: oto çizgi Monaco 65.2→61.5, Silverstone 84.2→80.4, Hungaroring
+  73.4→68.9, Monza 76.4→73.3, Suzuka 84.8→80.0. Elit AI (8 araç): Monaco 65.2→62.2, Silverstone 83.7→79.8,
+  Hungaroring 72.2→68.1, Monza 75.7→72.3, Suzuka 84.8→79.7, Spa 93.2→88.1, Marina Bay 83.5→77.2,
+  Bakü 84.9→78.5, Las Vegas 80.8→77.8. AI pist dışı 11 pistte toplam ~26 (developer ~4; çoğu ilk tur trafiği).
+  22 araç GP 22/22, spin 0. Öğretici bot 12/12 (direksiyon dersinde 1 geri sarma: bot 220 km/s'de sert manevra).
+  Manuel klavye botu: Monaco 63.5 (3 pist dışı), Silverstone 83.0, Hungaroring 70.3; Gerçekçi Monaco 29 savrulma
+  / 4 pist dışı, Silverstone 15 savrulma, spin 0.
+- Tur süreleri hedef sürelerin (`target_lap_time_sec`) ~%5 altında (kalibrasyon merkez çizgiye göre); istenirse
+  kalibrasyon yarış çizgisine göre yapılabilir.

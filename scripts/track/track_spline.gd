@@ -18,7 +18,7 @@ const SAMPLE_SPACING: float = 7.0
 const BAKE_INTERVAL: float = 2.0
 ## Catmull-Rom tutamak gerginliği. Tutamaklar kirişe orantılıdır (döngü oluşmaz).
 ## 0.55: düzlükler daha düz, virajlar daha keskin (F1 karakteri; 25 pistte 8–21 fren bölgesi).
-const CATMULL_ROM_TENSION: float = 0.55
+static var corner_tension: float = 0.55
 ## Eğrilik ölçümünde her iki yöne bakılan mesafe (metre).
 const CURVATURE_WINDOW: float = 14.0
 ## Eğrilik normalizasyonu: bu yarıçaptan büyük = düzlük, bu yarıçaptan küçük = en keskin viraj.
@@ -193,8 +193,8 @@ func _build_catmull_rom_curve(points: Array[Vector2], scale_factor: float) -> Cu
 		var previous: Vector2 = points[(index - 1 + count) % count] * scale_factor
 		var following: Vector2 = points[(index + 1) % count] * scale_factor
 		var direction: Vector2 = (following - previous).normalized()
-		var in_length: float = current.distance_to(previous) * CATMULL_ROM_TENSION / 3.0
-		var out_length: float = current.distance_to(following) * CATMULL_ROM_TENSION / 3.0
+		var in_length: float = current.distance_to(previous) * corner_tension / 3.0
+		var out_length: float = current.distance_to(following) * corner_tension / 3.0
 		var in_handle: Vector2 = -direction * in_length
 		var out_handle: Vector2 = direction * out_length
 		result.add_point(

@@ -1827,7 +1827,7 @@ func get_part_multipliers() -> Dictionary:
 ## Dönen: {grip (mekanik), aero, top_speed (m/sn), corner_speeds (PackedFloat32Array,
 ##         azami hızla sınırsız), simulated_lap_time, target_lap_time}
 static func get_track_calibration(track_spline: TrackSpline, data: Dictionary) -> Dictionary:
-	var track_key: String = "%s_%d" % [String(data.get("id", "track")), track_spline.get_sample_count()]
+	var track_key: String = "%s_%d_%.3f" % [String(data.get("id", "track")), track_spline.get_sample_count(), TrackSpline.corner_tension]
 	if _calibration_cache.has(track_key):
 		return _calibration_cache[track_key]
 

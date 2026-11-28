@@ -167,6 +167,8 @@ func _setup_lesson() -> void:
 			# Yön modeli: önce dönmeyi (D basılı → araç döner) ve hizalanmayı (bırak → düzelir) dene,
 			# sonra yeşil şeritler o anki konumdan itibaren çizilir.
 			_data["phase"] = 0
+			# Dönüş yönü pistin geniş tarafına: araç sağ yarıdaysa A (sola), değilse D (sağa) — kenara sürmesin.
+			_data["dir"] = -1.0 if _player.lateral_pos > 0.0 else 1.0
 			_data["zones"] = []
 			_data["deadline_total"] = _player.total_distance + 900.0
 		"line":
@@ -226,9 +228,10 @@ func _update_lesson(dt: float) -> void:
 					_fail("Direksiyonu denemedin")
 					return
 				if phase == 0:
-					_status("D'yi basılı tut: araç sağa dönsün")
-					_set_progress(_player.lateral_velocity / 3.5)
-					if _player.lateral_velocity > 3.5:
+					var sdir: float = float(_data.get("dir", 1.0))
+					_status("D'yi basılı tut: araç sağa dönsün" if sdir > 0.0 else "A'yı basılı tut: araç sola dönsün")
+					_set_progress(_player.lateral_velocity * sdir / 3.5)
+					if _player.lateral_velocity * sdir > 3.5:
 						_data["phase"] = 1
 						AudioManager.play_ui_tick()
 						_rm.tutorial_flash("✓ DÖNÜYORSUN", GREEN, 0.7)
