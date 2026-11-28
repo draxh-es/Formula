@@ -113,7 +113,8 @@ func step(car: F1Car, dt: float, usage: float, risk_scale: float, mistake_rate: 
 	spin_drift = 0.0
 	var m: int = clampi(mode, 0, 2)
 	var speed: float = car.current_speed
-	var kappa: float = car.path_curvature
+	# Lastiğin yargıladığı (yön modelinde GERÇEK) yol eğriliği.
+	var kappa: float = car.physics.grip_curvature(car)
 	var on_track: bool = car.race_started and not car.is_out_of_play() and not car.has_finished
 
 	if m == Mode.OFF or not on_track:
@@ -208,7 +209,8 @@ func _step_spin(car: F1Car, dt: float, m: int) -> void:
 	if car.current_speed > SPIN_EXIT_SPEED:
 		extra_decel = SPIN_DECEL[m]
 	# Dışa kayma: virajın dışına (sola dönüşte sağa); düzlükte dönüş yönünün tersine.
-	var outward: float = -signf(car.path_curvature) if car.path_curvature != 0.0 else -_spin_dir
+	var k_now: float = car.physics.grip_curvature(car)
+	var outward: float = -signf(k_now) if k_now != 0.0 else -_spin_dir
 	spin_drift = outward * minf(car.current_speed * SPIN_DRIFT, SPIN_DRIFT_MAX)
 	if absf(slip) >= TAU:
 		slip -= _spin_dir * TAU

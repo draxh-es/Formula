@@ -120,6 +120,8 @@ var tutorial_lock_auto_line: bool = false
 var tutorial_director: Node = null
 ## Oyun tasarımı aracı: Araç Analizi paneli (F3).
 var _analysis_panel: CarAnalysisPanel = null
+## Oyun tasarımı aracı: otomatik pilotun tahmini yolu (F4).
+var _path_view: PredictedPathView = null
 var _gp_box: PanelContainer
 var _tire_ring: PanelContainer
 var _tire_ring_label: Label
@@ -296,6 +298,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				or (tutorial_director != null and tutorial_director.call("is_blocking_pause")):
 			return
 		_set_paused(not get_tree().paused)
+	elif event.is_action_pressed("pilot_path") and not event.is_echo():
+		get_viewport().set_input_as_handled()
+		_toggle_path_view()
 	elif event.is_action_pressed("car_analysis") and not event.is_echo():
 		get_viewport().set_input_as_handled()
 		_toggle_analysis_panel()
@@ -963,7 +968,7 @@ func _build_hud() -> void:
 	hint_panel.offset_left = 14.0
 	hint_panel.offset_top = -12.0
 	hint_panel.offset_bottom = -12.0
-	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
+	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  F4: Pilot Yolu  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
 	_hud_root.add_child(hint_panel)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
@@ -2638,3 +2643,18 @@ func _toggle_analysis_panel() -> void:
 	CarAnalysisPanel.remember_visible = _analysis_panel.visible
 	if _analysis_panel.visible:
 		_analysis_panel.set_car(player)
+
+
+## F4: otomatik pilotun tahmini yolu (noktalı çizgi; yeşil serbest, sarı viraj limitli, gri direksiyon tahmini).
+func _toggle_path_view() -> void:
+	if player == null:
+		return
+	if _path_view == null:
+		_path_view = PredictedPathView.new()
+		_path_view.name = "PredictedPathView"
+		add_child(_path_view)
+		_path_view.setup(player)
+		_path_view.visible = false
+	_path_view.visible = not _path_view.visible
+	if _flash_box != null:
+		UiKit.flash_message(_flash_box, "PİLOT YOLU AÇIK" if _path_view.visible else "PİLOT YOLU KAPALI", UiKit.COLOR_SUCCESS if _path_view.visible else UiKit.COLOR_TEXT_DIM, 0.8)

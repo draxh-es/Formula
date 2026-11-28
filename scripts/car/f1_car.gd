@@ -213,6 +213,19 @@ var _manual_steer: float = 0.0
 
 ## Öğretici: park edilmiş araç pistte yok sayılır (görünmez, fizik çalışmaz) — trafik dersinde açılır.
 var tutorial_parked: bool = false
+
+## Ulaşılabilir yol tahmini (CarPhysics): yan yana araçların bıraktığı yanal bant (metre, merkezden; + sağ).
+const SIDE_BLOCK_LONG: float = 7.0
+const SIDE_BLOCK_LAT: float = 4.5
+const SIDE_BLOCK_GAP: float = 2.4
+var side_block_left: float = -INF
+var side_block_right: float = INF
+## Otomatik pilotun son tahmini yolu (F4 görseli): normalize lat dizisi, başlangıç mesafesi, adım, viraj limitli mi.
+var predicted_lats: PackedFloat32Array = PackedFloat32Array()
+var predicted_limited: PackedByteArray = PackedByteArray()
+var predicted_d0: float = 0.0
+var predicted_step: float = 6.0
+var predicted_follow_line: bool = false
 ## Görsel: savrulma açısı iki fizik tick'i arasında interpolasyonla (rad, + = burun sola).
 var visual_slip: float = 0.0
 var _slip_prev: float = 0.0
@@ -382,6 +395,8 @@ var controls: CarControls = CarControls.new()
 var slide_velocity: float = 0.0
 ## Aracın şu an çizdiği yayın işaretli eğriliği (1/m, sola = +), yumuşatılmış.
 var path_curvature: float = 0.0
+## Yön modeli: aracın GERÇEK hareketinden yol eğriliği (1/m, + sola) — lastik / understeer / savrulma bunu kullanır.
+var actual_curvature: float = 0.0
 ## Şu anki yay için limit hız (m/sn, düzlükte INF) ve otomatik pilotun hedef hızı.
 var corner_limit_speed: float = INF
 var auto_target_speed: float = 0.0
@@ -927,10 +942,11 @@ func _update_body_attitude(delta: float) -> void:
 	var lat_accel: float = 0.0
 	if not is_out_of_play() and current_speed > 3.0:
 		# Sola dönüşte path_curvature > 0 → yanal ivme > 0 → burun sola (+Y dönüşü).
-		lat_accel = current_speed * current_speed * path_curvature
+		var k_body: float = physics.grip_curvature(self)
+		lat_accel = current_speed * current_speed * k_body
 		target_yaw = clampf(lat_accel / ATTITUDE_REF_ACCEL, -1.0, 1.0) * ATTITUDE_CORNER_YAW
-		if understeer_excess > 0.0 and path_curvature != 0.0:
-			target_yaw += signf(path_curvature) * clampf(understeer_excess / ATTITUDE_UNDERSTEER_REF, 0.0, 1.0) * ATTITUDE_UNDERSTEER_YAW
+		if understeer_excess > 0.0 and k_body != 0.0:
+			target_yaw += signf(k_body) * clampf(understeer_excess / ATTITUDE_UNDERSTEER_REF, 0.0, 1.0) * ATTITUDE_UNDERSTEER_YAW
 		var speed_factor: float = clampf(current_speed / 40.0, 0.2, 1.0)
 		if is_on_grass:
 			target_yaw += (sin(_attitude_time * 5.3) * 0.7 + sin(_attitude_time * 8.9 + 1.7) * 0.3) * ATTITUDE_GRASS_WOBBLE * speed_factor
@@ -950,6 +966,8 @@ func process_car_interactions(other_cars: Array[F1Car], delta: float) -> void:
 		return
 	var track_length: float = spline.get_total_length()
 	is_in_slipstream = false
+	side_block_left = -INF
+	side_block_right = INF
 	slipstream_intensity = 0.0
 	is_blocked = false
 	_block_speed = INF
@@ -979,6 +997,13 @@ func process_car_interactions(other_cars: Array[F1Car], delta: float) -> void:
 
 		var lat_diff_m: float = (other.lateral_pos - lateral_pos) * _usable_half_width
 		var abs_lat: float = absf(lat_diff_m)
+		# Ulaşılabilir yol tahmini: yan yana (±SIDE_LONG m) araçlar yanal hareketi sınırlar (içinden geçilemez).
+		if absf(long_diff) < SIDE_BLOCK_LONG and abs_lat < SIDE_BLOCK_LAT:
+			var other_n: float = other.lateral_pos * _usable_half_width
+			if lat_diff_m > 0.0:
+				side_block_right = minf(side_block_right, other_n - SIDE_BLOCK_GAP)
+			else:
+				side_block_left = maxf(side_block_left, other_n + SIDE_BLOCK_GAP)
 
 		# Sollama tespiti (histerezisli): rakip en az OVERTAKE_DETECT_MARGIN öndeyken
 		# en az aynı mesafe arkaya düştüğünde sayılır; yan yana salınımlar sayılmaz.
@@ -1166,7 +1191,7 @@ func _update_on_track(dt: float) -> void:
 		controls.brake = physics.manual_slow_brake
 	# Savrulma (Adım 2): tutuş kullanımı + sürücü türüne göre risk; spin sırasında gaz/fren yok (yavaşlama spinden).
 	var a_max: float = physics.max_lateral_accel(current_speed, physics.get_surface_grip(surface), corner_scale, mech_grip, aero)
-	var usage: float = current_speed * current_speed * absf(path_curvature) / maxf(a_max, 0.1)
+	var usage: float = current_speed * current_speed * absf(physics.grip_curvature(self)) / maxf(a_max, 0.1)
 	var risk: float = 1.0
 	var mistake_rate: float = 0.0
 	if is_player:
@@ -1268,6 +1293,7 @@ func _reset_turn_physics() -> void:
 	_target_tick = 0
 	slide_velocity = 0.0
 	path_curvature = 0.0
+	actual_curvature = 0.0
 	corner_limit_speed = INF
 	understeer_excess = 0.0
 	is_at_track_limit = false
