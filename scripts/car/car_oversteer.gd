@@ -57,7 +57,7 @@ const AI_BIG_MISTAKE_CHANCE: float = 0.15     # hatanın büyük (×2) olma olas
 const AI_MISTAKE_USAGE: float = 0.72         # AI hatası bu tutuş kullanımının üstünde (Çaylak ~0.81, Elit ~0.94)
 const AUTO_LINE_RISK: float = 0.2             # otomatik yarış çizgisinde itki çarpanı
 const WORN_HEALTH: float = 40.0               # % lastik sağlığı
-const SLIDE_DECEL: float = 16.0               # m/sn² · |sin(slip)| — kayarken hız kaybı
+static var slide_decel: float = 32.0           # m/sn² · |sin(slip)| — kayarken hız kaybı (16 → 32, 2026-11-28: kayma başı ~10 → ~19 km/s)
 const SPIN_RATE: float = 5.0                  # rad/sn spin başlangıç dönüş hızı
 const SPIN_MIN_RATE: float = 2.6              # rad/sn spin sonuna doğru
 const SPIN_EXIT_SPEED: float = 13.0           # m/sn — spin bu hızın altına inmez
@@ -183,7 +183,7 @@ func step(car: F1Car, dt: float, usage: float, risk_scale: float, mistake_rate: 
 		var accel: float = -k * weaken * slip - 2.0 * RECOVERY_ZETA[m] * sqrt(k) * slip_rate
 		slip_rate += accel * dt
 		slip += slip_rate * dt
-		extra_decel = SLIDE_DECEL * absf(sin(slip))
+		extra_decel = slide_decel * absf(sin(slip))
 		if absf(slip) > SLIDE_EVENT_ANGLE:
 			if not _in_slide_event:
 				_in_slide_event = true

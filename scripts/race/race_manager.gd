@@ -115,6 +115,13 @@ var skip_intro: bool = false
 var _intro_overlay: RaceIntroOverlay = null
 ## Öğretici modu (race_type "tutorial"): kart kapıları / ödül / görev ilerlemesi kapalı, TutorialDirector yönetir.
 var tutorial_mode: bool = false
+## Rakip kart kapıları: araç → önceki pist oranı / alınan "tur_kapı" anahtarları.
+## Rakipler kart alsın mı (test / ayar için).
+static var ai_cards_enabled: bool = true
+var _ai_gate_prev: Dictionary = {}
+var _ai_gates_taken: Dictionary = {}
+## Aktif Yetenekler panelinde oyuncunun anlık kart etkileri (canlı değerler).
+var _card_effect_label: Label = null
 ## Öğretici: L (oto çizgi) ilgili derse kadar kilitli.
 var tutorial_lock_auto_line: bool = false
 var tutorial_director: Node = null
@@ -275,6 +282,7 @@ func _process(delta: float) -> void:
 	_update_standings()
 	_update_hud(dt)
 	_check_card_gates()
+	_check_ai_card_gates()
 
 
 ## turn-physics: tüm araç fiziği sabit tick'te (Project Settings → Physics → Ticks Per Second, 60).
@@ -449,6 +457,10 @@ func _create_grid() -> void:
 			car.overtake_mode_triggered.connect(_on_player_overtake_mode)
 			car.driver_passive_triggered.connect(_on_driver_passive_triggered)
 			car.launch_result.connect(_on_player_launch)
+		elif not tutorial_mode and ai_cards_enabled:
+			# Rakipler de kart kapısında RASTGELE 1 kart alır (seçim yok); kendi kart yöneticileri.
+			car.set_card_manager(CardEffectManager.new())
+			car.overtake_completed.connect(_on_ai_overtake)
 		cars.append(car)
 
 
@@ -512,6 +524,9 @@ func _set_lights(count: int) -> void:
 # YARIŞ OLAYLARI
 # ==============================================================================
 func _on_car_lap_completed(car: F1Car, completed_lap: int, lap_time: float) -> void:
+	# Rakip "Yarış Ritmi" kartı: tur başına kademe.
+	if car != player and car.card_manager != null:
+		car.card_manager.on_player_lap_completed(car)
 	race_lap_completed.emit(car, completed_lap, lap_time)
 	if car == player and race_state == RaceState.RACING:
 		GameState.record_mission_progress("laps_completed", 1)
@@ -1202,7 +1217,12 @@ func _build_skills_panel() -> void:
 	_card_badges_row.add_theme_constant_override("separation", 3)
 	vbox.add_child(_card_badges_row)
 	_card_empty_hint = UiKit.make_label("Kart kapısından geç, yetenek seç", 11, UiKit.COLOR_TEXT_DIM)
+	_card_effect_label = UiKit.make_label("", 11, UiKit.COLOR_OVERTAKE, true)
+	_card_effect_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_card_effect_label.custom_minimum_size = Vector2(220.0, 0.0)
+	_card_effect_label.visible = false
 	vbox.add_child(_card_empty_hint)
+	vbox.add_child(_card_effect_label)
 
 	# Süreli buff satır havuzu (her karede yeniden oluşturulmaz).
 	for i: int in range(TIMED_ROW_POOL):
@@ -1262,6 +1282,7 @@ func _update_skills_panel() -> void:
 			_gp_card_label.text = gp_text
 			_gp_card_label.add_theme_color_override("font_color", UiKit.COLOR_SUCCESS if gp_text.begins_with("BU TUR") else UiKit.COLOR_PLAYER)
 
+	_update_card_effect_label()
 	var effects: Array[Dictionary] = card_manager.timed_effects
 	for i: int in range(_timed_rows.size()):
 		var row_data: Dictionary = _timed_rows[i]
@@ -1884,7 +1905,7 @@ func _update_gp_hud(_dt: float) -> void:
 	var health: float = player.tire_health
 	_tire_health_bar.value = health
 	_tire_health_fill.bg_color = UiKit.COLOR_SUCCESS if health > 45.0 else (Color(1.0, 0.82, 0.15) if health > 20.0 else UiKit.COLOR_BRAKE)
-	_tire_name_label.text = "%s  •  %%%d" % [_upper_tr(TireStrategyManager.get_compound_name(player.tire_compound)), roundi(health)]
+	_tire_name_label.text = "%s  •  %%%d  •  Aşınma %%%.1f/tur%s" % [_upper_tr(TireStrategyManager.get_compound_name(player.tire_compound)), roundi(health), player.get_tire_wear_rate_per_lap(), " ATAK" if player.attack_active else ""]
 	_tire_info_label.text = "Yaş: %d Tur  •  PİT: %d  •  2 Hamur Kuralı: %s" % [player.tire_age_laps, player.pit_stops_made, "✓" if player.has_satisfied_two_compound_rule() else "!"]
 	_refresh_gp_box()
 
@@ -2691,3 +2712,101 @@ func _on_player_launch(_car: F1Car, reaction: float, rating: String) -> void:
 				color = UiKit.COLOR_TEXT_DIM
 			var bonus: int = roundi((player._launch_mult - 1.0) * 100.0) if player != null else 0
 			UiKit.flash_message(_flash_box, "TEPKİ %.3f sn — %s KALKIŞ%s" % [reaction, rating, "  +%d%%" % bonus if bonus > 0 else ""], color, 1.8)
+
+
+# ==============================================================================
+# RAKİP KARTLARI + KART ETKİ ÖZETİ
+# ==============================================================================
+## Rakipler kart kapısından geçince rastgele 1 kart alır (seçim yok). GP'de yalnızca kart turlarında, ilk kapıda.
+func _check_ai_card_gates() -> void:
+	if tutorial_mode or race_state != RaceState.RACING or _gate_ratios.is_empty() or spline == null:
+		return
+	var length: float = maxf(spline.get_total_length(), 1.0)
+	for car: F1Car in cars:
+		if car == player or car.card_manager == null or car.is_retired or car.has_finished \
+				or not car.race_started or car.total_distance < 0.0:
+			continue
+		var curr: float = clampf(car.distance_on_track / length, 0.0, 1.0)
+		var prev: float = float(_ai_gate_prev.get(car, curr))
+		_ai_gate_prev[car] = curr
+		if is_equal_approx(prev, curr):
+			continue
+		var lap: int = car.current_lap
+		if lap > total_laps or not _is_card_lap(lap):
+			continue
+		for gate_index: int in range(_gate_ratios.size()):
+			if _is_gp and gate_index != 0:
+				continue
+			var gate_ratio: float = _gate_ratios[gate_index]
+			var crossed: bool = (prev < gate_ratio and gate_ratio <= curr) if curr >= prev else (gate_ratio > prev or gate_ratio <= curr)
+			if not crossed:
+				continue
+			var key: String = "%d_%d" % [lap, gate_index]
+			var taken: Dictionary = _ai_gates_taken.get(car, {})
+			if taken.has(key):
+				continue
+			taken[key] = true
+			_ai_gates_taken[car] = taken
+			var roll: Array[Dictionary] = SkillCardDatabase.roll_card_choices(1, 0)
+			if roll.is_empty():
+				continue
+			car.card_manager.apply_card(roll[0], car)
+			_announce_ai_card(car, roll[0])
+
+
+## Oyuncunun hemen önündeki / arkasındaki rakip kart alırsa kısa bildirim.
+func _announce_ai_card(car: F1Car, card: Dictionary) -> void:
+	if player == null or _flash_box == null:
+		return
+	var player_index: int = standings.find(player)
+	var car_index: int = standings.find(car)
+	if player_index < 0 or car_index < 0 or absi(player_index - car_index) != 1:
+		return
+	var where: String = "ÖNÜNDEKİ" if car_index < player_index else "ARKANDAKİ"
+	UiKit.flash_message(_flash_box, "%s %s → %s (%s)" % [where, car.driver_name.to_upper(), String(card.get("name", "")), String(card.get("rarity_label", ""))], card.get("rarity_color", UiKit.COLOR_TEXT), 1.4)
+
+
+## Rakip "Sollama İvmesi" kartı.
+func _on_ai_overtake(car: F1Car, _target: F1Car) -> void:
+	if car.card_manager != null:
+		car.card_manager.on_player_overtake(car)
+
+
+## Aktif Yetenekler: oyuncunun ANLIK kart etkileri (koşullu kartlar temiz hava / takip durumuna göre canlı değişir).
+func _update_card_effect_label() -> void:
+	if _card_effect_label == null or player == null or card_manager == null:
+		return
+	var parts: PackedStringArray = PackedStringArray()
+	if card_manager.get_card_count() > 0:
+		var m: Dictionary = player.get_card_multipliers()
+		var pct := func(value: float) -> String: return "%+d%%" % roundi(value * 100.0)
+		if float(m["top_speed_mult"]) > 1.0005:
+			parts.append("Hız " + pct.call(float(m["top_speed_mult"]) - 1.0))
+		if float(m["corner_speed_mult"]) > 1.0005:
+			parts.append("Viraj " + pct.call(float(m["corner_speed_mult"]) - 1.0))
+		if float(m["accel_mult"]) > 1.0005:
+			parts.append("İvme " + pct.call(float(m["accel_mult"]) - 1.0))
+		if float(m["late_braking_bonus"]) > 0.0005:
+			parts.append("Fren " + pct.call(float(m["late_braking_bonus"])))
+		if float(m["slipstream_mult"]) > 1.0005:
+			parts.append("Koridor " + pct.call(float(m["slipstream_mult"]) - 1.0))
+		if float(m["overtake_power_mult"]) > 1.0005:
+			parts.append("DRS gücü " + pct.call(float(m["overtake_power_mult"]) - 1.0))
+		if float(m["overtake_charge_mult"]) > 1.0005:
+			parts.append("Dolum " + pct.call(float(m["overtake_charge_mult"]) - 1.0))
+		if float(m["overtake_duration_add"]) > 0.005:
+			parts.append("DRS süresi +%.1f sn" % float(m["overtake_duration_add"]))
+		if float(m["overtake_cooldown_mult"]) < 0.9995:
+			parts.append("Bekleme " + pct.call(float(m["overtake_cooldown_mult"]) - 1.0))
+		if float(m["kerb_loss_mult"]) < 0.9995:
+			parts.append("Kerb kaybı " + pct.call(float(m["kerb_loss_mult"]) - 1.0))
+		if float(m["lateral_agility_mult"]) > 1.0005:
+			parts.append("Direksiyon " + pct.call(float(m["lateral_agility_mult"]) - 1.0))
+		if float(m["contact_loss_mult"]) < 0.9995:
+			parts.append("Temas kaybı " + pct.call(float(m["contact_loss_mult"]) - 1.0))
+		if float(m["tire_wear_mult"]) < 0.9995:
+			parts.append("Lastik aşınması " + pct.call(float(m["tire_wear_mult"]) - 1.0))
+	var text: String = "  •  ".join(parts)
+	_card_effect_label.visible = not text.is_empty()
+	if _card_effect_label.text != text:
+		_card_effect_label.text = text

@@ -2133,3 +2133,14 @@ func _update_local_ideal() -> void:
 		local_ideal.setup(RacingLine.get_for(spline), get_usable_half_width())
 	var slope: float = lateral_velocity / maxf(current_speed, 5.0)
 	local_ideal.update(distance_on_track, lateral_pos * get_usable_half_width(), slope, side_block_left, side_block_right)
+
+
+## GP: anlık lastik aşınma oranı (sağlık % / tur) — parça × kart × pilot çarpanı, Atak'ta ×ATTACK_TIRE_WEAR
+## (bordür ×KERB_WEAR_FACTOR ayrıca, anlık değildir). GP dışında 0.
+func get_tire_wear_rate_per_lap() -> float:
+	if not tire_wear_enabled:
+		return 0.0
+	var rate: float = (100.0 / maxf(_tire_base_life, 1.0)) * get_tire_wear_multiplier()
+	if attack_active:
+		rate *= ATTACK_TIRE_WEAR
+	return rate

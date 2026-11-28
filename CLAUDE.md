@@ -381,3 +381,22 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   Manuel bot: Monaco 62.5 (pist dışı 3 → 0), Silverstone 82.3, Hungaroring 70.8; Gerçekçi Monaco 62.7 / 2 savrulma (önce 8);
   manuel + Atak Gerçekçi Monaco 63.8 → 61.2 (spin 1 → 0, pist dışı 8 → 1, 38 savrulma). Oto çizgi + Atak, AI, GP 22/22
   değişmedi; öğretici 12/12 geri sarmasız.
+
+## GÜÇLENDİRMELER: RAKİP KARTLARI, ETKİ GÖSTERGESİ, LASTİK AŞINMA ORANI, KAYMA KAYBI (guclendirme dalı, 2026-11-28)
+- **Rakipler kart alır:** her AI aracının kendi `CardEffectManager`'ı (RaceManager kurulumunda; öğreticide yok;
+  `RaceManager.ai_cards_enabled` statik anahtar). Kart kapısından geçince `SkillCardDatabase.roll_card_choices(1, 0)` ile
+  RASTGELE 1 kart (seçim yok; GP'de yalnızca kart turlarında ilk kapı) — `_check_ai_card_gates()`. Sollama İvmesi
+  (`_on_ai_overtake`) ve Yarış Ritmi (`_on_car_lap_completed`) rakiplerde de tetiklenir. Oyuncunun hemen önündeki /
+  arkasındaki rakip kart alırsa flaş: "ÖNÜNDEKİ VERSTAPPEN → Alçak Kanat (EPİK)".
+- **Kart etki özeti (canlı):** Aktif Yetenekler panelinde `_card_effect_label`: "Hız +3% • Viraj +9% • Lastik aşınması -14%"
+  (koşullu kartlar temiz hava / yakın takipte anında görünür).
+- **GP lastik aşınma oranı:** lastik başlığında "ORTA • %99 • Aşınma %3.6/tur" (+ "ATAK"); `F1Car.get_tire_wear_rate_per_lap()`.
+- **Kayma hız kaybı:** `CarOversteer.slide_decel` (statik) 16 → 32 (kayma başı ~10 → ~19 km/s). Manuel + Atak Gerçekçi:
+  Monaco 61.2 / 62.6 / 63.6 sn (16 / 32 / 48), Silverstone 82.0 / 82.6 / 82.8 → 32'de kayan sürücü Atak'tan kazanmaz.
+  Oto çizgi + Atak (az kayar) neredeyse aynı: 59.1 / 80.0 / 67.4.
+- **Kart ölçümleri** (`_tmp_test/cardfx.gd`, `cardrace.gd`): 16 kartın hepsi doğru çarpanı değiştirir ve F1Car fiziğinde
+  kullanılır. Tek araç Silverstone EFSANEVİ (kartsız 80.41): Temiz Hava −2.87 sn, Apex Ustası −1.78, Alçak Kanat −1.52,
+  Yarış Ritmi −1.07 (3 turda), Lastik Yönetimi −0.93, Kısa Vites −0.51, Hassas Direksiyon −0.29, Karbon Fren −0.08
+  (hâlâ zayıf), Süspansiyon / ERS / Derin Koridor 0 (koşul yok). Trafikte (8 araç): Derin Koridor koridor hızı 316 → 322 km/s,
+  Gelişmiş DRS açılma başı 2.8 → 4.2 sn, Sollama İvmesi tetiklenir, Yakın Takip viraj ×1.045. Rakip kartları: 3 turda
+  42 kart (7 × 3 × 2), Elit AI en iyi Silverstone 80.27 → 79.68, Monaco ~61.6 → 60.56. GP 22/22, öğretici 12/12.
