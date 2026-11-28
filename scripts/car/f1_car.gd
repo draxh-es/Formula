@@ -205,8 +205,8 @@ const AUTO_LINE_MARGIN: float = 0.94
 ## Klavye direksiyonu kademeli: tam kırma ~0.13 sn, bırakma ~0.08 sn (kazara sert hareketi yumuşatır).
 const KEYBOARD_STEER_RATE: float = 7.5
 ## Yön modeli: klavye daha yumuşak (direksiyon yanal ivme verdiği için ani basış yolu sert büker).
-static var keyboard_rate_heading: float = 3.0
-static var keyboard_release_heading: float = 5.0
+static var keyboard_rate_heading: float = 8.0
+static var keyboard_release_heading: float = 12.0
 const KEYBOARD_STEER_RELEASE: float = 12.0
 var oversteer: CarOversteer = CarOversteer.new()
 var _manual_steer: float = 0.0

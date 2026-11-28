@@ -240,7 +240,7 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   A/D bırakınca direksiyon yardımı yanal hızı `heading_release_decel` (20 m/sn²) ile söndürür (pist yönüne hizalar);
   AI / oto çizgi istediği yanal hızı korurken `controls.hold_lateral = true` (her tick F1Car sıfırlar).
   Yatay sürtünme (scrub) yön modelinde kapalı (yanal hareket kayma değil dönüş). Klavye rampası yön modelinde
-  `F1Car.keyboard_rate_heading` 3.0 / `keyboard_release_heading` 5.0. AI: `F1AIDriver.steer_tau` 0.18 sn.
+  `F1Car.keyboard_rate_heading` 8.0 / `keyboard_release_heading` 12.0 (1x testte 3.0 uyuşuk: öğretici şeridi aşıyordu). AI: `F1AIDriver.steer_tau` 0.18 sn.
   Otomatik pilot tahmini de aynı dönüş modelini kullanır. false → eski kayma modeli (karşılaştırma için korunur).
 - Yol eğriliği analitik (ofset κ/(1+κn) − n''), yarış çizgisi Catmull-Rom (deney dalından alındı).
 - Ölçümler (Elit AI, 3 tur): yeni model Monaco ~−1.5 sn, Silverstone −0.8, Hungaroring −2.5 sn; AI pist dışı eskiyle
@@ -253,7 +253,9 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   (`--fixed-fps 30` headless yine de gerçek zamandan hızlı koşar).
 - Savrulma tetikleyicisi düzeltildi (2026-11-28): eskiden eşik aşıldığında HER TICK sabit itki eklenirdi → 60 Hz gerçek
   oyunda 3x testlere göre ~3 kat savrulma (Gerçekçi'de klavye botu Monaco 15 spin/3 tur!). Artık sarsıntı 0.05 sn süzgeçten
-  geçer, itki oran × dt (`CarOversteer.snap_gain_rate` 0.24). 1x ölçüm (klavye botu, 3 tur): yeni model Hafif Monaco 0 spin,
+  geçer, itki oran × dt (`CarOversteer.snap_gain_rate` 0.18). 1x ölçüm (klavye botu, 3 tur): yeni model Hafif Monaco 0 spin,
   Gerçekçi Monaco 3 / Silverstone 0; 1x ve 3x artık yakın (3 vs 2).
 - 1x AI (8 araç, 3 tur): yeni model Monaco 66.9 sn (eski 67.3), Marina Bay 82.8 (84.4), Silverstone Elit 82.6 (83.7);
   pist dışı eskiyle aynı aralıkta.
+- Son 1x ayar (klavye 8/12, snap 0.18; aç-kapa klavye botu, 3 tur): Hafif Monaco 0 spin; Gerçekçi Monaco 3, Silverstone 0,
+  Hungaroring 5 spin (bot insan kadar yumuşak değil). 22 araç GP 1x: 22/22 bitirdi, spin 0.
