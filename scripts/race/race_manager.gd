@@ -815,6 +815,13 @@ func _get_gp_card_text() -> String:
 # ==============================================================================
 func _update_standings() -> void:
 	standings = cars.duplicate()
+	# Öğretici: park edilmiş (pistte olmayan) yardımcı araçlar sıralamada görünmez.
+	if tutorial_mode:
+		var visible_cars: Array[F1Car] = []
+		for car: F1Car in standings:
+			if not car.tutorial_parked:
+				visible_cars.append(car)
+		standings = visible_cars
 	standings.sort_custom(_compare_standing)
 
 

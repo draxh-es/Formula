@@ -10,6 +10,14 @@ const PR_GAP_WARNING: int = 15
 
 
 static func get_next_goal() -> Dictionary:
+	# Öğretici: hiç yarışmamış ve öğreticiyi bitirmemiş oyuncu için ilk adım.
+	if not GameState.tutorial_completed and int(GameState.career_stats.get("total_races", 0)) == 0:
+		return {
+			"icon": "race", "color": Color(0.2, 0.85, 0.45),
+			"title": "ÖĞRETİCİ: SÜRÜŞÜ ÖĞREN",
+			"detail": "Gerçek bir yarışın içinde kısa dersler — ilk kez bitirince +%d Para, +%d Elmas." % [GameState.TUTORIAL_REWARD_COINS, GameState.TUTORIAL_REWARD_DIAMONDS],
+			"button": "Öğreticiye Başla", "screen": "", "action": "tutorial",
+		}
 	var crates: int = GameState.get_total_owned_crates()
 	if crates > 0:
 		return {

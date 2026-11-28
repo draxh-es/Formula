@@ -204,3 +204,19 @@ otomatik Overtake/DRS, sollama/savunma, yetenek kartı kapısı, L oto çizgi, G
 Geri sarma: adım başında araç durumunu (distance, lateral, speed, slip…) kaydet → başarısızlıkta (çim, spin, hedef
 kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + tekrar dene. Ana menü / Yarış Modları'nda
 "Öğretici" girişi; ilk açılışta davet. Arayüz dalındaki "Nasıl İlerlerim" (ilerleme döngüsü) özeti ayrı kalır.
+
+## ETKİLEŞİMLİ ÖĞRETİCİ (ogretici dalı, 2026-11-28) — YAPILDI
+- `GameState.make_tutorial_race_config()` → race_type **"tutorial"**, Red Bull Ring, 3 araç (oyuncu + 2 park edilmiş yardımcı),
+  30 tur (bitişi director yapar). Giriş: Sıradaki Hedef şeridi (öğretici bitmemiş + hiç yarış yok → "Öğreticiye Başla"),
+  Yarış sekmesi → Antrenman → "Öğretici". Bitince `GameState.complete_tutorial()` (ilk sefer +500 Para / +10 Elmas,
+  `tutorial_completed` kayda yazılır).
+- `scripts/tutorial/tutorial_director.gd` (TutorialDirector, RaceManager'ın çocuğu): 12 ders — start, otomatik gaz/fren,
+  A/D (yeşil şerit), yarış çizgisi (sarı noktalar, apex kontrolü), kerb & çim (mavi işaret, gerçekten kerb olan bölüm
+  `_find_kerb_segment`), kayma/savrulma (spin/çim = başarısız), S Yavaşla (düzlükte 40 km/s), hava koridoru (yardımcı araç
+  48 m önde, pace 0.88), Overtake/DRS + sollama, yetenek kartı (`tutorial_open_card_selection`), L oto çizgi (aç→3 sn→kapa),
+  Gerçek GP bilgi kartı. Her ders başında `F1Car.capture_state()`; başarısızlıkta ekran kararır, "GERİ SARILIYOR",
+  `restore_state()` + `camera.snap()`, ders yeniden; 3. denemeden sonra ipucu.
+- RaceManager: `tutorial_mode` (kart kapısı / görev ilerlemesi / sıralamada park araçlar kapalı), `tutorial_lock_auto_line`,
+  `tutorial_director`; GameState `mission_progress_enabled` (çalışma zamanı). F1Car: `tutorial_parked` (is_out_of_play,
+  fizik yok, görünmez), `set_tutorial_parked`, `capture_state` / `restore_state`.
+- Test: bot öğreticiyi 12/12 bitiriyor (headless ~130 sn oyun süresi), kasıtlı hatada geri sarma çalışıyor.

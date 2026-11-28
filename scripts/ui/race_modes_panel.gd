@@ -4,7 +4,7 @@ extends Control
 ##
 ##   • Üst: Hızlı Lig Yarışı (5 tur / 8 araç / rastgele pist) + Gerçek GP Mücadelesi (40–60 tur / 22 araç)
 ##   • Alt: 30 Aşamalı Kariyer Yolu (6 bölüm sekmesi, 5 aşama kartı, seçili aşamayı başlat)
-##   • En alt: 25 Pisti 3D İncele / Serbest Sürüş Testi yardımcı butonları
+##   • Antrenman (Öğretici / Serbest Antrenman / Pist Rehberi) ana menüde bu panelin altında.
 
 const TRACK_PREVIEW_SCENE: String = "res://scenes/track_preview.tscn"
 const TEST_DRIVE_SCENE: String = "res://scenes/test_drive.tscn"
@@ -86,13 +86,6 @@ func _build_ui() -> void:
 
 	_stage_detail = PanelContainer.new()
 	_root.add_child(_stage_detail)
-
-	var helpers: HBoxContainer = HBoxContainer.new()
-	helpers.add_theme_constant_override("separation", 8)
-	helpers.add_child(UiKit.make_label("Yardımcı araçlar:", 12, UiKit.COLOR_TEXT_DIM))
-	helpers.add_child(UiKit.make_button("25 Pisti 3D İncele", func() -> void: get_tree().change_scene_to_file(TRACK_PREVIEW_SCENE), false, 12, 30.0))
-	helpers.add_child(UiKit.make_button("Serbest Sürüş Testi", func() -> void: get_tree().change_scene_to_file(TEST_DRIVE_SCENE), false, 12, 30.0))
-	_root.add_child(helpers)
 
 
 func _refresh_all() -> void:

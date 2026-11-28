@@ -11,10 +11,10 @@ extends Node
 ## ışınlanır ve ders yeniden başlar. 3. denemeden sonra derse özel ipucu gösterilir.
 ## Pistteki yeşil şerit / yarış çizgisi noktaları / kerb hedefi 3B işaretlerle çizilir.
 
-const GREEN: Color = Color(0.2, 0.95, 0.45)
-const GOLD: Color = Color(1.0, 0.8, 0.2)
+const GREEN: Color = Color(0.1, 1.0, 0.35)
+const GOLD: Color = Color(1.0, 0.72, 0.05)
 const RED: Color = Color(1.0, 0.3, 0.25)
-const BLUE: Color = Color(0.3, 0.7, 1.0)
+const BLUE: Color = Color(0.15, 0.6, 1.0)
 const CORNER_START_KAPPA: float = 0.009
 const CORNER_END_KAPPA: float = 0.004
 const STRAIGHT_KAPPA: float = 0.0035
@@ -176,15 +176,12 @@ func _setup_lesson() -> void:
 			_data["corner"] = corner
 			_draw_racing_line(float(corner["start"]) - 160.0, float(corner["end"]) + 90.0)
 		"kerb":
-			var corner: Dictionary = _find_next_corner(d + 120.0)
-			_data["corner"] = corner
-			# Kerb hedefi: viraj çıkışında dış kenar (sola dönüşte sağ).
-			var outside: float = -signf(_spline.get_signed_kappa_at(float(corner["apex"])))
-			if outside == 0.0:
-				outside = 1.0
-			_data["kerb_side"] = outside
-			_draw_zone(float(corner["apex"]), float(corner["end"]) + 60.0, outside * 1.04, BLUE, 0.16)
-			_data["deadline_total"] = _player.total_distance + _ahead(d, float(corner["end"])) + 160.0
+			# Kerb her yerde yok: ileride gerçekten kerb olan ≥ 25 m'lik bir bölüm bul (önce viraj dışı).
+			var kerb: Dictionary = _find_kerb_segment(d + 120.0)
+			_data["kerb"] = kerb
+			_data["kerb_side"] = float(kerb["side"])
+			_draw_zone(float(kerb["start"]), float(kerb["end"]), float(kerb["lat"]), BLUE, 0.12)
+			_data["deadline_total"] = _player.total_distance + _ahead(d, float(kerb["end"])) + 120.0
 		"slide":
 			var corner: Dictionary = _find_next_corner(d + 120.0)
 			_data["corner"] = corner
@@ -373,6 +370,7 @@ func _fail(reason: String) -> void:
 	if _state != "running":
 		return
 	_state = "rewinding"
+	print("[Öğretici] %s başarısız: %s — geri sarılıyor" % [String(_lesson.get("id", "")), reason])
 	_fails += 1
 	AudioManager.play_contact_thud()
 	_rm.tutorial_flash(reason.to_upper(), RED, 1.4)
@@ -484,6 +482,40 @@ func _find_next_corner(from_d: float) -> Dictionary:
 	return {"start": start, "apex": apex, "end": _spline.wrap_distance(d - calm)}
 
 
+## d'den sonra kerb bulunan ilk ≥ 25 m'lik bölüm: {start, end, side, lat}. Viraj içinde önce dış, sonra iç kenar.
+## lat: kerb bandının ortası (asfalt sınırı 1.0 + kerb genişliğinin yarısı).
+func _find_kerb_segment(from_d: float) -> Dictionary:
+	var corner_from: float = from_d
+	for _attempt: int in range(4):
+		var corner: Dictionary = _find_next_corner(corner_from)
+		var outside: float = -signf(_spline.get_signed_kappa_at(float(corner["apex"])))
+		if outside == 0.0:
+			outside = 1.0
+		for side: float in [outside, -outside]:
+			var run_start: float = -1.0
+			var run: float = 0.0
+			var s: float = -40.0
+			var span: float = _ahead(float(corner["start"]), float(corner["end"])) + 80.0
+			while s <= span:
+				var d: float = _spline.wrap_distance(float(corner["start"]) + s)
+				var width: float = _spline.get_kerb_width_at(d, side)
+				if width > 0.02:
+					if run_start < 0.0:
+						run_start = d
+					run += 5.0
+					if run >= 25.0:
+						return {"start": run_start, "end": _spline.wrap_distance(run_start + minf(run + 15.0, 60.0)),
+							"side": side, "lat": side * (1.0 + width * 0.5)}
+				else:
+					run_start = -1.0
+					run = 0.0
+				s += 5.0
+		corner_from = _spline.wrap_distance(float(corner["end"]) + 30.0)
+	# Kerb bulunamadı (çok nadir): son virajın dış kenarı.
+	var fallback: Dictionary = _find_next_corner(from_d)
+	return {"start": fallback["apex"], "end": _spline.wrap_distance(float(fallback["apex"]) + 50.0), "side": 1.0, "lat": 1.05}
+
+
 ## d'den sonraki en az length uzunluğundaki düzlüğün başı (bulunamazsa d).
 func _find_straight(from_d: float, length: float) -> float:
 	var step: float = 5.0
@@ -515,7 +547,7 @@ func _marker_material(color: Color) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.55)
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.9)
 	mat.emission_enabled = true
 	mat.emission = color
 	mat.no_depth_test = false
@@ -533,14 +565,14 @@ func _draw_zone(start: float, end: float, lat: float, color: Color, width_norm: 
 		var d: float = _spline.wrap_distance(start + s)
 		var block: MeshInstance3D = MeshInstance3D.new()
 		var mesh: BoxMesh = BoxMesh.new()
-		mesh.size = Vector3(maxf(width_norm * usable * 2.0, 1.2), 0.06, 4.0)
+		mesh.size = Vector3(maxf(width_norm * usable * 2.0, 1.2), 0.14, 4.6)
 		block.mesh = mesh
 		block.material_override = mat
 		block.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var pos: Vector3 = _spline.get_world_position_free(d, lat, TrackSpline.CAR_TRACK_MARGIN)
 		var forward: Vector3 = _spline.get_forward_at(d)
 		_markers.add_child(block)
-		block.global_transform = Transform3D(Basis.looking_at(forward, Vector3.UP), pos + Vector3(0, 0.06, 0))
+		block.global_transform = Transform3D(Basis.looking_at(forward, Vector3.UP), pos + Vector3(0, 0.09, 0))
 		s += 7.0
 	# Başlangıçta dikey ok direği (uzaktan görünsün).
 	var post: MeshInstance3D = MeshInstance3D.new()
@@ -557,8 +589,8 @@ func _draw_racing_line(start: float, end: float) -> void:
 	var line: RacingLine = RacingLine.get_for(_spline)
 	var mat: StandardMaterial3D = _marker_material(GOLD)
 	var sphere: SphereMesh = SphereMesh.new()
-	sphere.radius = 0.32
-	sphere.height = 0.64
+	sphere.radius = 0.42
+	sphere.height = 0.84
 	var length: float = _ahead(start, end)
 	var s: float = 0.0
 	while s <= length:
@@ -575,7 +607,7 @@ func _draw_racing_line(start: float, end: float) -> void:
 func _animate_markers() -> void:
 	if _marker_mats.is_empty():
 		return
-	var pulse: float = 0.45 + sin(_t * 5.0) * 0.2
+	var pulse: float = 0.82 + sin(_t * 5.0) * 0.16
 	for mat: Variant in _marker_mats.values():
 		(mat as StandardMaterial3D).albedo_color.a = pulse
 
