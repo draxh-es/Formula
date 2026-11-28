@@ -135,6 +135,8 @@ const MAX_TOTAL_CORNER_MULT: float = 1.18
 ## Geç frenleme sonrası viraj çıkışı: süre ve ivme katsayısı (ivme × (1 + pilot geç fren × katsayı)).
 const CORNER_EXIT_TIME: float = 1.2
 const CORNER_EXIT_ACCEL_FACTOR: float = 0.25
+## Karbon Fren kartı: fren bölgesi bitince CORNER_EXIT_TIME boyunca çıkış ivmesi = kartın geç frenleme payı × bu.
+const CARD_EXIT_ACCEL_FACTOR: float = 1.0
 ## Pilot pasif bildirimlerinin (telemetri etiketi) en kısa tekrar aralığı.
 const DRIVER_PASSIVE_NOTIFY_INTERVAL: float = 6.0
 
@@ -607,7 +609,7 @@ func _get_clean_air_mult() -> float:
 func _get_driver_accel_mult() -> float:
 	var mult: float = _get_launch_mult()
 	if _corner_exit_timer > 0.0:
-		mult *= 1.0 + late_braking_bonus * CORNER_EXIT_ACCEL_FACTOR
+		mult *= 1.0 + late_braking_bonus * CORNER_EXIT_ACCEL_FACTOR + _card_late_braking * CARD_EXIT_ACCEL_FACTOR
 	if _overtake_boost_timer > 0.0:
 		mult *= 1.0 + _drv_overtake_boost_pct
 	return mult
@@ -1335,8 +1337,8 @@ func _update_on_track(dt: float) -> void:
 
 	# Pilot geç frenlemesi (Verstappen, Leclerc, Sainz, Tsunoda...): fren bölgesi başlangıcı telemetriye,
 	# fren bölgesi bitişi viraj çıkışı ivmesine bağlanır (gerçekçi küçük ek ivme, 1.2 sn).
-	if late_braking_bonus >= 0.05:
-		if is_braking and not _was_braking and current_speed > 30.0:
+	if late_braking_bonus >= 0.05 or _card_late_braking > 0.0:
+		if is_braking and not _was_braking and current_speed > 30.0 and late_braking_bonus >= 0.05:
 			_notify_driver_passive("late_braking")
 		elif not is_braking and _was_braking:
 			_corner_exit_timer = CORNER_EXIT_TIME

@@ -400,3 +400,15 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   (hâlâ zayıf), Süspansiyon / ERS / Derin Koridor 0 (koşul yok). Trafikte (8 araç): Derin Koridor koridor hızı 316 → 322 km/s,
   Gelişmiş DRS açılma başı 2.8 → 4.2 sn, Sollama İvmesi tetiklenir, Yakın Takip viraj ×1.045. Rakip kartları: 3 turda
   42 kart (7 × 3 × 2), Elit AI en iyi Silverstone 80.27 → 79.68, Monaco ~61.6 → 60.56. GP 22/22, öğretici 12/12.
+
+## KART DENGESİ: ERS Q TUŞU, KARBON FREN, LASTİK YÖNETİMİ (kart-denge dalı, 2026-11-28)
+- **ERS Tam Güç** artık şarj: kart alınınca `CardEffectManager.ers_charges`'a eklenir (birikir); oyuncu **Q** (`ers_boost`,
+  physical 81) ile kullanır (`use_ers`: en güçlü şarj; ERS aktifken basılırsa süresine EKLENİR, güç büyük olan).
+  Rakipler şarjı uzun düzlüğün başında kullanır (`RaceManager._update_ai_ers`: önündeki 0/100/200 m düz, hız > 45 m/sn).
+  HUD: "ERS HAZIR [Q] ×2", ipucu satırı "Q: ERS". Ölçüm: 3 EFSANEVİ şarj Silverstone yarış toplamı −1.23 sn (~0.4 sn / kullanım).
+- **Karbon Fren:** değerler 0.04–0.16 → 0.06–0.22; fren bölgesi bitince 1.2 sn (CORNER_EXIT_TIME) çıkış ivmesi
+  +kart payı × `F1Car.CARD_EXIT_ACCEL_FACTOR` (1.0). Ölçüm (EFSANEVİ): Silverstone −0.08 → −0.70 sn, Monaco −1.12 sn.
+- **Lastik Yönetimi:** `CardEffectManager.tire_wear_active` (RaceManager: GP) kapalıyken (kısa yarış) aşınma azaltması
+  × `TIRE_WEAR_TO_GRIP` 0.10 ek viraj tutuşuna dönüşür (EFSANEVİ: +2.2 + 2.2 = +4.4%). Silverstone −0.93 → −1.60 sn.
+  Panelde "Lastik aşınması" yalnız GP'de gösterilir.
+- Rakipler 3 turda aldıkları ERS şarjlarının hepsini kullandı; GP 22/22, öğretici 12/12.

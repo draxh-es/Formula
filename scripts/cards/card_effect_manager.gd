@@ -23,6 +23,8 @@ const MIN_KERB_LOSS_MULT: float = 0.10
 const MAX_LATERAL_AGILITY_MULT: float = 1.35
 const MIN_CONTACT_LOSS_MULT: float = 0.15
 const MIN_TIRE_WEAR_MULT: float = 0.45
+## Kısa yarışta (lastik aşınması yok) Lastik Yönetimi aşınma azaltmasının tutuşa dönüşme oranı (%22 → +%2.2 viraj).
+const TIRE_WEAR_TO_GRIP: float = 0.10
 
 ## Aynı tetikleyici kart birden fazla seçildiğinde: 1. kopya %100, 2. %50, 3. %25 ... etki.
 const SURGE_STACK_FALLOFF: float = 0.5
@@ -64,6 +66,11 @@ var _passive: Dictionary = {}
 var _surge_cards: Array[Dictionary] = []
 var _rhythm_stacks: int = 0
 var _effect_counter: int = 0
+## Saklanan ERS şarjları (ERS Tam Güç kartı): {card, speed, accel, duration, rarity}. use_ers() ile kullanılır.
+var ers_charges: Array[Dictionary] = []
+## GP lastik aşınması açık mı (RaceManager ayarlar). Kapalıysa (kısa yarış) Lastik Yönetimi kartının aşınma
+## azaltması işe yaramaz → onun yerine ek viraj tutuşu (tire_wear_reduction · TIRE_WEAR_TO_GRIP).
+var tire_wear_active: bool = false
 
 
 func _init() -> void:
@@ -74,6 +81,7 @@ func reset() -> void:
 	collected_cards.clear()
 	timed_effects.clear()
 	_surge_cards.clear()
+	ers_charges.clear()
 	_rhythm_stacks = 0
 	_passive.clear()
 	for key: String in PASSIVE_KEYS:
@@ -96,7 +104,14 @@ func apply_card(card: Dictionary, target_car: F1Car) -> void:
 	match category:
 		SkillCardDatabase.CATEGORY_INSTANT:
 			if card_id == "ers_full_power":
-				_start_timed_effect("ers", card, float(values.get("speed", 0.0)), float(values.get("accel", 0.0)), float(values.get("duration", 3.0)))
+				# ERS artık saklanır: Q (oyuncu) / uzun düzlük (AI) ile kullanılır; birden fazlası birikir.
+				ers_charges.append({
+					"card": card.duplicate(true),
+					"speed": float(values.get("speed", 0.0)),
+					"accel": float(values.get("accel", 0.0)),
+					"duration": float(values.get("duration", 3.0)),
+					"rarity": int(card.get("rarity", 0)),
+				})
 		SkillCardDatabase.CATEGORY_TRIGGER:
 			if card_id == "overtake_surge":
 				_surge_cards.append({
@@ -209,6 +224,8 @@ func get_combined_multipliers(is_clean_air: bool, is_close_following: bool) -> D
 
 	var top: float = float(_passive["top_speed"]) + timed_top + rhythm_bonus
 	var corner: float = float(_passive["corner_speed"]) + float(_passive["tire_grip"]) + rhythm_bonus
+	if not tire_wear_active:
+		corner += float(_passive["tire_wear_reduction"]) * TIRE_WEAR_TO_GRIP
 	if is_clean_air:
 		top += float(_passive["clean_air_speed"])
 		corner += float(_passive["clean_air_speed"])
@@ -280,3 +297,41 @@ func _start_timed_effect(prefix: String, card: Dictionary, top_speed: float, acc
 		"duration": maxf(duration, 0.1),
 		"remaining": maxf(duration, 0.1),
 	})
+
+
+## ERS şarjı kullan (oyuncu Q, AI uzun düzlükte). En güçlü şarj kullanılır. ERS zaten aktifse yeni şarj
+## ÜZERİNE EKLENİR: kalan süreye eklenir, güç ikisinin büyüğü olur. Dönen: kullanıldıysa true.
+func use_ers(target_car: F1Car) -> bool:
+	if ers_charges.is_empty():
+		return false
+	var best: int = 0
+	for i: int in range(ers_charges.size()):
+		if float(ers_charges[i]["speed"]) > float(ers_charges[best]["speed"]):
+			best = i
+	var charge: Dictionary = ers_charges[best]
+	ers_charges.remove_at(best)
+	var stacked: bool = false
+	for effect: Dictionary in timed_effects:
+		if String(effect["card_id"]) == "ers_full_power":
+			effect["remaining"] = float(effect["remaining"]) + float(charge["duration"])
+			effect["duration"] = float(effect["remaining"])
+			effect["top_speed"] = maxf(float(effect["top_speed"]), float(charge["speed"]))
+			effect["acceleration"] = maxf(float(effect["acceleration"]), float(charge["accel"]))
+			stacked = true
+			break
+	if not stacked:
+		_start_timed_effect("ers", charge["card"], float(charge["speed"]), float(charge["accel"]), float(charge["duration"]))
+	if target_car != null:
+		target_car.refresh_card_multipliers()
+	return true
+
+
+func get_ers_charge_count() -> int:
+	return ers_charges.size()
+
+
+func is_ers_active() -> bool:
+	for effect: Dictionary in timed_effects:
+		if String(effect["card_id"]) == "ers_full_power":
+			return true
+	return false

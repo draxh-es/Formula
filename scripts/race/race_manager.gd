@@ -122,6 +122,8 @@ var _ai_gate_prev: Dictionary = {}
 var _ai_gates_taken: Dictionary = {}
 ## Aktif Yetenekler panelinde oyuncunun anlık kart etkileri (canlı değerler).
 var _card_effect_label: Label = null
+## Saklanan ERS şarjı göstergesi ("ERS HAZIR [Q] ×2").
+var _ers_label: Label = null
 ## Öğretici: L (oto çizgi) ilgili derse kadar kilitli.
 var tutorial_lock_auto_line: bool = false
 var tutorial_director: Node = null
@@ -283,6 +285,7 @@ func _process(delta: float) -> void:
 	_update_hud(dt)
 	_check_card_gates()
 	_check_ai_card_gates()
+	_update_ai_ers()
 
 
 ## turn-physics: tüm araç fiziği sabit tick'te (Project Settings → Physics → Ticks Per Second, 60).
@@ -311,6 +314,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Işıklar sönmeden Atak: erken kalkış (patinaj, geç ve zayıf kalkış).
 		player.jump_start = true
 		UiKit.flash_message(_flash_box, "ERKEN BASTIN!", UiKit.COLOR_BRAKE, 1.0)
+	elif event.is_action_pressed("ers_boost") and not event.is_echo() and race_state == RaceState.RACING \
+			and not get_tree().paused and player != null and not player.has_finished and card_manager != null:
+		get_viewport().set_input_as_handled()
+		_use_player_ers()
 	elif event.is_action_pressed("pilot_path") and not event.is_echo():
 		get_viewport().set_input_as_handled()
 		_toggle_path_view()
@@ -448,6 +455,7 @@ func _create_grid() -> void:
 				car.configure_gp_tires(true, int(strategy["start_compound"]), 0.0)
 		if is_player_entry:
 			player = car
+			card_manager.tire_wear_active = _is_gp
 			car.set_card_manager(card_manager)
 			car.set_auto_line(GameState.is_auto_racing_line_enabled())
 			car.pit_entry_started.connect(func(_c: F1Car) -> void: _pit_message_until = 0.0)
@@ -459,7 +467,9 @@ func _create_grid() -> void:
 			car.launch_result.connect(_on_player_launch)
 		elif not tutorial_mode and ai_cards_enabled:
 			# Rakipler de kart kapısında RASTGELE 1 kart alır (seçim yok); kendi kart yöneticileri.
-			car.set_card_manager(CardEffectManager.new())
+			var ai_cards: CardEffectManager = CardEffectManager.new()
+			ai_cards.tire_wear_active = _is_gp
+			car.set_card_manager(ai_cards)
 			car.overtake_completed.connect(_on_ai_overtake)
 		cars.append(car)
 
@@ -989,7 +999,7 @@ func _build_hud() -> void:
 	hint_panel.offset_left = 14.0
 	hint_panel.offset_top = -12.0
 	hint_panel.offset_bottom = -12.0
-	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  W: Atak  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  F4: Pilot Yolu  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
+	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  W: Atak  •  Q: ERS  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  F4: Pilot Yolu  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
 	_hud_root.add_child(hint_panel)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
@@ -1223,6 +1233,9 @@ func _build_skills_panel() -> void:
 	_card_effect_label.visible = false
 	vbox.add_child(_card_empty_hint)
 	vbox.add_child(_card_effect_label)
+	_ers_label = UiKit.make_label("", 13, UiKit.COLOR_SLIPSTREAM, true)
+	_ers_label.visible = false
+	vbox.add_child(_ers_label)
 
 	# Süreli buff satır havuzu (her karede yeniden oluşturulmaz).
 	for i: int in range(TIMED_ROW_POOL):
@@ -1283,6 +1296,7 @@ func _update_skills_panel() -> void:
 			_gp_card_label.add_theme_color_override("font_color", UiKit.COLOR_SUCCESS if gp_text.begins_with("BU TUR") else UiKit.COLOR_PLAYER)
 
 	_update_card_effect_label()
+	_update_ers_label()
 	var effects: Array[Dictionary] = card_manager.timed_effects
 	for i: int in range(_timed_rows.size()):
 		var row_data: Dictionary = _timed_rows[i]
@@ -2804,9 +2818,50 @@ func _update_card_effect_label() -> void:
 			parts.append("Direksiyon " + pct.call(float(m["lateral_agility_mult"]) - 1.0))
 		if float(m["contact_loss_mult"]) < 0.9995:
 			parts.append("Temas kaybı " + pct.call(float(m["contact_loss_mult"]) - 1.0))
-		if float(m["tire_wear_mult"]) < 0.9995:
+		# Kısa yarışta lastik aşınmaz: aşınma payı zaten viraj tutuşuna dönüştü (CardEffectManager.TIRE_WEAR_TO_GRIP).
+		if float(m["tire_wear_mult"]) < 0.9995 and card_manager.tire_wear_active:
 			parts.append("Lastik aşınması " + pct.call(float(m["tire_wear_mult"]) - 1.0))
 	var text: String = "  •  ".join(parts)
 	_card_effect_label.visible = not text.is_empty()
 	if _card_effect_label.text != text:
 		_card_effect_label.text = text
+
+
+# ==============================================================================
+# ERS ŞARJI (Q)
+# ==============================================================================
+## Oyuncu Q: saklanan ERS şarjını kullanır (aktifse süresine eklenir).
+func _use_player_ers() -> void:
+	var was_active: bool = card_manager.is_ers_active()
+	if card_manager.use_ers(player):
+		UiKit.flash_message(_flash_box, "ERS TAM GÜÇ — SÜRE EKLENDİ!" if was_active else "ERS TAM GÜÇ!", UiKit.COLOR_SLIPSTREAM, 1.0)
+		AudioManager.play_card_select()
+	else:
+		UiKit.flash_message(_flash_box, "ERS ŞARJI YOK — kart kapısında ERS Tam Güç kartı al", UiKit.COLOR_TEXT_DIM, 1.2)
+
+
+## Rakipler ERS şarjını uzun düzlüğün başında kullanır (önündeki 200 m düz, hız yeterli, ERS aktif değil).
+func _update_ai_ers() -> void:
+	if race_state != RaceState.RACING or spline == null:
+		return
+	for car: F1Car in cars:
+		if car == player or car.card_manager == null or car.card_manager.get_ers_charge_count() == 0:
+			continue
+		if car.has_finished or car.is_retired or car.is_out_of_play() or car.card_manager.is_ers_active():
+			continue
+		var d: float = car.distance_on_track
+		if car.current_speed > 45.0 and car.physics.is_straight(spline, d) and car.physics.is_straight(spline, d + 100.0) \
+				and car.physics.is_straight(spline, d + 200.0):
+			car.card_manager.use_ers(car)
+
+
+func _update_ers_label() -> void:
+	if _ers_label == null or card_manager == null:
+		return
+	var charges: int = card_manager.get_ers_charge_count()
+	var text: String = ""
+	if charges > 0:
+		text = "ERS HAZIR  [Q]" + ("  ×%d" % charges if charges > 1 else "")
+	_ers_label.visible = not text.is_empty()
+	if _ers_label.text != text:
+		_ers_label.text = text

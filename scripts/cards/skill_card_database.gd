@@ -132,7 +132,7 @@ const CARD_TEMPLATES: Array[Dictionary] = [
 		"short": "FRN",
 		"category": "passive",
 		"values": {
-			"late_braking": [0.04, 0.07, 0.10, 0.13, 0.16],
+			"late_braking": [0.06, 0.10, 0.14, 0.18, 0.22],
 		},
 	},
 	{
@@ -334,7 +334,7 @@ static func build_card(card_id: String, rarity: int) -> Dictionary:
 static func build_description(card_id: String, values: Dictionary) -> String:
 	match card_id:
 		"ers_full_power":
-			return "Seçildiği an batarya tam güçte boşalır: %s sn boyunca +%s maks. hız ve +%s ivme." % [
+			return "ERS şarjı: Q tuşuna bastığında %s sn boyunca +%s maks. hız ve +%s ivme. Birden fazla alınırsa birikir; aktifken basarsan süresine eklenir." % [
 				format_seconds(_v(values, "duration")), format_percent(_v(values, "speed")), format_percent(_v(values, "accel"))]
 		"apex_master":
 			return "Virajlardaki yavaşlama azalır: viraj hızı +%s." % format_percent(_v(values, "corner_speed"))
@@ -354,7 +354,7 @@ static func build_description(card_id: String, values: Dictionary) -> String:
 			return "Overtake modu bekleme süresi -%s kısalır, şarj dolum hızı +%s artar." % [
 				format_percent(_v(values, "cooldown_reduction")), format_percent(_v(values, "charge_rate"))]
 		"carbon_brakes":
-			return "Fren gücü +%s: viraj öncesi daha geç ve dengeli frenleme." % format_percent(_v(values, "late_braking"))
+			return "Fren gücü +%s: daha geç frenleme; fren bitince 1.2 sn çıkış ivmesi +%s." % [format_percent(_v(values, "late_braking")), format_percent(_v(values, "late_braking") * F1Car.CARD_EXIT_ACCEL_FACTOR)]
 		"suspension_balance":
 			return "Kırmızı-beyaz bordürlere çıkıldığında hız kaybı -%s azalır." % format_percent(_v(values, "kerb_resistance"))
 		"precise_steering":
@@ -370,8 +370,8 @@ static func build_description(card_id: String, values: Dictionary) -> String:
 			return "Her tamamlanan turda +%s tempo kazanılır (en fazla %d kademe, toplam +%s)." % [
 				format_percent(per_lap), RHYTHM_MAX_STACKS, format_percent(per_lap * float(RHYTHM_MAX_STACKS))]
 		"tire_management":
-			return "Lastik aşınması -%s azalır, anında viraj tutuşu +%s artar." % [
-				format_percent(_v(values, "tire_wear_reduction")), format_percent(_v(values, "tire_grip"))]
+			return "Lastik aşınması -%s azalır (GP), viraj tutuşu +%s artar. Kısa yarışta aşınma olmadığından aşınma payı tutuşa dönüşür (toplam +%s)." % [
+				format_percent(_v(values, "tire_wear_reduction")), format_percent(_v(values, "tire_grip")), format_percent(_v(values, "tire_grip") + _v(values, "tire_wear_reduction") * CardEffectManager.TIRE_WEAR_TO_GRIP)]
 	return ""
 
 
