@@ -337,3 +337,11 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   Monza 8 araç (oyuncu grid 5), kalkıştan 4 sn sonra: 0.15 sn 52.8 m (P5), 0.25 → 41.8 m, 0.35 → 36.4 m (P6),
   0.50 → 24.9 m, basmadı 21.9 m (P8), erken 6.2 m (P8).
 - Öğretici: start dersi metni + "W / ↑" tuşu, otomatik gaz-fren dersine Atak ipucu.
+
+## FİKİR LİSTESİ (kullanıcı "yapma, not et" dedi — 2026-11-28)
+- **İdeal çizgi göstergesi** (F1 oyunlarındaki yarış çizgisi yardımı): önündeki 200–300 m'de çizgi; fren bölgesi
+  kırmızı, viraj içi sarı, gaz yeşil; tuş / ayarla aç-kapa. Parçalar hazır: öğreticinin `_draw_racing_line`,
+  F4 `PredictedPathView`.
+- **Hafif direksiyon yardımı** (ayar Kapalı / Hafif / Tam): tuş bırakılınca araç pist yönü yerine yakındaki ideal
+  çizgiye hizalanır; Tam = L (otomatik çizgi).
+- **Klavye direksiyonunu yumuşatma:** kısa basış küçük, uzun basış tam dönüş (ince düzeltme kolaylaşsın).
