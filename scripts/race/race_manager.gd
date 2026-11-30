@@ -7,9 +7,10 @@ extends Node3D
 ##   • Normal yarış: her turda pistin her kart kapısında (card_gate_ratios) bir kez seçim açılır.
 ##   • Gerçek GP: yalnızca 5., 10., 15. ... turlarda ilk kapıda açılır; diğer turlarda
 ##     3D kapı kemerleri gizlidir.
-##   • Seçim sırasında get_tree().paused = true (ESC duraklatma menüsü açılmaz). Simülasyon
-##     _physics_process içinde sabit tick ile ilerlediği (turn-physics) ve duraklatmada hiç çalışmadığı için
-##     kronometreler ve fizik delta'sı sıçramaz.
+##   • kart-surerken: seçim sırasında yarış DURMAZ (online'a hazırlık). Altta kompakt şerit açılır,
+##     CARD_DECISION_SECONDS içinde seçilmezse en yüksek nadirlik otomatik alınır. Seçim / yenileme /
+##     otomatik seçim bir "kart kararı" olayıdır (submit_card_decision) ve bir sonraki fizik tick'inde
+##     uygulanır. Teklif tohumludur (race_seed + araç + tur + kapı + yenileme). Yalnız öğretici dondurur.
 ## Sonraki aşamaların bağlanma noktaları:
 ##   • Aşama 12–13 pit / bayraklar: race_state ve _process içindeki güncelleme sırası.
 ##   • Görevler / ödüller: race_finished sinyali (sonuç tablosu ile).
@@ -39,6 +40,8 @@ const TOWER_COMPACT_WINDOW: int = 6
 const RESULTS_DELAY: float = 2.0
 const DEFAULT_GP_CARD_INTERVAL: int = 5
 const CARD_CHOICE_COUNT: int = 3
+## Sürerken kart seçimi süresi (sn); dolunca en yüksek nadirlik otomatik alınır.
+const CARD_DECISION_SECONDS: float = 8.0
 const SKILL_BADGE_LIMIT: int = 8
 const TIMED_ROW_POOL: int = 4
 
@@ -77,6 +80,14 @@ var _gate_ratios: Array[float] = []
 var _prev_player_ratio: float = 0.0
 var _card_selection_open: bool = false
 var _current_choices: Array[Dictionary] = []
+## Açık oyuncu teklifi: {lap, gate, rerolls, deadline_tick, freeze}. Boşsa teklif yok.
+var _card_offer: Dictionary = {}
+## Kuyruktaki kart kararları (bir sonraki fizik tick'inde uygulanır). Online'da ağdan gelenler de buraya.
+var _pending_card_decisions: Array[Dictionary] = []
+## Yarış tohumu (kart teklifleri). race_config["race_seed"] verilirse o kullanılır (online: sunucu belirler).
+var race_seed: int = 0
+## Fizik tick sayacı (duraklatma / kırmızı bayrakta artmaz).
+var sim_tick: int = 0
 var _current_lap_info: String = ""
 var _card_overlay: CardSelectionOverlay
 var _skills_panel: PanelContainer
@@ -202,6 +213,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_rng.randomize()
 	_read_config()
+	race_seed = int(race_config["race_seed"])
 	# Savrulma (Adım 2): Ayarlar → Savrulma (Kapalı / Hafif / Gerçekçi), tüm araçlar için.
 	CarOversteer.mode = int(GameState.display_settings.get("spin_mode", CarOversteer.Mode.LIGHT))
 
@@ -296,6 +308,7 @@ func _process(delta: float) -> void:
 	_update_standings()
 	_update_hud(dt)
 	_check_card_gates()
+	_update_card_window()
 	_check_ai_card_gates()
 	_update_ai_ers()
 
@@ -305,6 +318,8 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if spline == null or get_tree().paused or _red_flag_active:
 		return
+	sim_tick += 1
+	_process_card_decisions()
 	for car: F1Car in cars:
 		car.process_car_interactions(cars, delta)
 	for car: F1Car in cars:
@@ -317,7 +332,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _results_panel != null and _results_panel.visible:
 			return
 		# Kart seçimi veya GP brifingi açıkken duraklatma menüsü açılmaz.
-		if _card_selection_open or (_gp_overlay != null and _gp_overlay.visible) or is_instance_valid(_intro_overlay) \
+		if _is_card_freeze_open() or (_gp_overlay != null and _gp_overlay.visible) or is_instance_valid(_intro_overlay) \
 				or (tutorial_director != null and tutorial_director.call("is_blocking_pause")):
 			return
 		_set_paused(not get_tree().paused)
@@ -368,7 +383,7 @@ func _refresh_auto_line_label() -> void:
 
 ## Gamepad: yarış akarken (duraklatma / kart / brifing / sonuç ekranı açık değilken) menü odağı kapalı.
 func pad_focus_blocked() -> bool:
-	if get_tree().paused or _card_selection_open or _red_flag_active:
+	if get_tree().paused or _is_card_freeze_open() or _red_flag_active:
 		return false
 	if (_gp_overlay != null and _gp_overlay.visible) or (_results_panel != null and _results_panel.visible):
 		return false
@@ -451,6 +466,8 @@ func _read_config() -> void:
 		"track_id": String(track_data.get("id", "")),
 		"car_count": car_count,
 		"total_laps": total_laps,
+		# kart-surerken: kart teklif tohumu (online'da sunucu verir; yoksa yarış başına rastgele).
+		"race_seed": int(config.get("race_seed", _rng.randi())),
 	}
 	_grid_options = {}
 	if race_type == "career":
@@ -831,7 +848,7 @@ func _check_card_gates() -> void:
 	# Öğretici: kart kapısını TutorialDirector açar. Zamana karşı: kart yok.
 	if tutorial_mode or time_trial_mode:
 		return
-	if race_state != RaceState.RACING or _card_selection_open or player == null:
+	if race_state != RaceState.RACING or player == null:
 		return
 	if player.has_finished or not player.race_started or player.total_distance < 0.0:
 		return
@@ -856,49 +873,197 @@ func _check_card_gates() -> void:
 			return
 
 
-func _open_card_selection(gate_index: int, lap: int) -> void:
+func _open_card_selection(gate_index: int, lap: int, freeze: bool = false) -> void:
+	# Önceki teklif hâlâ açıksa (ör. iki kapı arası kısa) otomatik seçimle kapanır.
+	if _card_selection_open:
+		_apply_card_decision(_make_card_decision("auto"))
 	_card_selection_open = true
-	_current_choices = SkillCardDatabase.roll_card_choices(CARD_CHOICE_COUNT, GameState.vip_level)
+	_card_offer = {
+		"lap": lap, "gate": gate_index, "rerolls": 0, "freeze": freeze,
+		"deadline_tick": sim_tick + roundi(CARD_DECISION_SECONDS * float(Engine.physics_ticks_per_second)),
+	}
+	_current_choices = _build_card_offer(player, lap, gate_index, 0)
 	if _is_gp:
 		_current_lap_info = "TUR %d • GP KART TURU • 3 KARTTAN 1'İNİ SEÇ" % lap
 	elif _gate_ratios.size() > 1:
 		_current_lap_info = "TUR %d • KAPI %d/%d • 3 KARTTAN 1'İNİ SEÇ" % [lap, gate_index + 1, _gate_ratios.size()]
 	else:
 		_current_lap_info = "TUR %d • 3 KARTTAN 1'İNİ SEÇ" % lap
-	get_tree().paused = true
-	_card_overlay.open_choices(_current_choices, remaining_rerolls, _current_lap_info)
+	if freeze:
+		get_tree().paused = true
+		AudioManager.set_engine_paused(true)
+	else:
+		_set_flash_box_below_cards(true)
+	_card_overlay.open_choices(_current_choices, remaining_rerolls, _current_lap_info, not freeze)
 	AudioManager.play_card_open()
-	AudioManager.set_engine_paused(true)
 
 
-func _on_card_selected(card: Dictionary) -> void:
-	if not _card_selection_open:
+## Sürüş modu şeridi aynanın altını kaplar → anlık mesajlar şerit açıkken aşağı kayar.
+func _set_flash_box_below_cards(below: bool) -> void:
+	if _flash_box == null:
 		return
+	_flash_box.offset_top = 370.0 if below else 214.0
+	_flash_box.offset_bottom = 556.0 if below else 400.0
+
+
+func _is_card_freeze_open() -> bool:
+	return _card_selection_open and bool(_card_offer.get("freeze", false))
+
+
+## Bir aracın (lap, gate) teklifini yeniden üretir. Yenilemeler zincirlenir: her yenileme bir öncekinin
+## kartlarını dışlar. Aynı tohum + aynı girdi = aynı kartlar (sunucu doğrulaması için).
+func _build_card_offer(car: F1Car, lap: int, gate: int, rerolls: int) -> Array[Dictionary]:
+	var is_human: bool = car == player
+	var count: int = CARD_CHOICE_COUNT if is_human else 1
+	var vip: int = GameState.vip_level if is_human else 0
+	var offer: Array[Dictionary] = []
+	for r: int in range(rerolls + 1):
+		var exclude: Array[String] = []
+		for card: Dictionary in offer:
+			exclude.append(String(card.get("id", "")))
+		var rng: RandomNumberGenerator = SkillCardDatabase.make_offer_rng(race_seed, car.car_id, lap, gate, r)
+		offer = SkillCardDatabase.roll_card_choices(count, vip, exclude, rng)
+	return offer
+
+
+## Oyuncunun açık teklifi için karar olayı. kind: "pick" (index) / "auto" / "reroll".
+func _make_card_decision(kind: String, index: int = -1) -> Dictionary:
+	return {
+		"car_id": player.car_id if player != null else "",
+		"tick": sim_tick,
+		"lap": int(_card_offer.get("lap", -1)),
+		"gate": int(_card_offer.get("gate", -1)),
+		"rerolls": int(_card_offer.get("rerolls", 0)),
+		"kind": kind,
+		"index": index,
+	}
+
+
+## TEK GİRİŞ NOKTASI: yerel arayüz, AI ve (ileride) ağ kart kararlarını buradan verir.
+## Yarış akarken bir sonraki fizik tick'inde uygulanır; donmuş seçimde (öğretici) hemen.
+func submit_card_decision(decision: Dictionary) -> void:
+	if get_tree().paused:
+		_apply_card_decision(decision)
+	else:
+		_pending_card_decisions.append(decision)
+
+
+func _process_card_decisions() -> void:
+	if not _pending_card_decisions.is_empty():
+		var queue: Array[Dictionary] = _pending_card_decisions.duplicate()
+		_pending_card_decisions.clear()
+		for decision: Dictionary in queue:
+			_apply_card_decision(decision)
+	# Süre doldu → otomatik seçim.
+	if _card_selection_open and not bool(_card_offer.get("freeze", false)) \
+			and sim_tick >= int(_card_offer.get("deadline_tick", 0)):
+		_apply_card_decision(_make_card_decision("auto"))
+
+
+func _find_car(car_id: String) -> F1Car:
+	for car: F1Car in cars:
+		if car.car_id == car_id:
+			return car
+	return null
+
+
+## Kararı doğrular ve uygular. Teklif kartları tohumdan yeniden üretilir; eski / uyumsuz kararlar yok sayılır.
+func _apply_card_decision(decision: Dictionary) -> void:
+	var car: F1Car = _find_car(String(decision.get("car_id", "")))
+	if car == null or car.card_manager == null:
+		return
+	var lap: int = int(decision.get("lap", -1))
+	var gate: int = int(decision.get("gate", -1))
+	var rerolls: int = int(decision.get("rerolls", 0))
+	var kind: String = String(decision.get("kind", ""))
+	if car != player:
+		# Rakip: tek kartlık teklif, seçim yok.
+		var ai_offer: Array[Dictionary] = _build_card_offer(car, lap, gate, 0)
+		if not ai_offer.is_empty():
+			car.card_manager.apply_card(ai_offer[0], car)
+			_announce_ai_card(car, ai_offer[0])
+		return
+	# Oyuncu: açık teklifle eşleşmeli.
+	if not _card_selection_open or lap != int(_card_offer.get("lap", -2)) or gate != int(_card_offer.get("gate", -2)) \
+			or rerolls != int(_card_offer.get("rerolls", -1)):
+		return
+	match kind:
+		"reroll":
+			if remaining_rerolls <= 0:
+				return
+			remaining_rerolls -= 1
+			_card_offer["rerolls"] = rerolls + 1
+			_current_choices = _build_card_offer(player, lap, gate, rerolls + 1)
+			_card_overlay.open_choices(_current_choices, remaining_rerolls, _current_lap_info, not bool(_card_offer.get("freeze", false)))
+			AudioManager.play_card_open()
+		"pick", "auto":
+			var index: int = int(decision.get("index", -1)) if kind == "pick" else _best_card_index(_current_choices)
+			if index < 0 or index >= _current_choices.size():
+				return
+			_finish_card_selection(_current_choices[index], kind == "auto")
+
+
+## Otomatik seçim: en yüksek nadirlik, eşitlikte ilk kart.
+func _best_card_index(choices: Array[Dictionary]) -> int:
+	var best: int = -1
+	var best_rarity: int = -1
+	for i: int in range(choices.size()):
+		var rarity: int = int(choices[i].get("rarity", 0))
+		if rarity > best_rarity:
+			best_rarity = rarity
+			best = i
+	return best
+
+
+func _finish_card_selection(card: Dictionary, automatic: bool) -> void:
+	var was_frozen: bool = bool(_card_offer.get("freeze", false))
 	_card_selection_open = false
+	_card_offer = {}
 	card_manager.apply_card(card, player)
 	_card_overlay.close()
 	_current_choices.clear()
-	get_tree().paused = false
+	_set_flash_box_below_cards(false)
+	if was_frozen:
+		get_tree().paused = false
+		AudioManager.set_engine_paused(false)
 	var color: Color = card.get("rarity_color", UiKit.COLOR_TEXT)
-	UiKit.flash_message(_flash_box, "%s: %s Aktif!" % [String(card.get("rarity_label", "")), String(card.get("name", ""))], color, 1.3)
+	var prefix: String = "OTOMATİK • " if automatic else ""
+	UiKit.flash_message(_flash_box, "%s%s: %s Aktif!" % [prefix, String(card.get("rarity_label", "")), String(card.get("name", ""))], color, 1.3)
 	card_chosen.emit(card)
 	AudioManager.play_card_select()
-	AudioManager.set_engine_paused(false)
 	GameState.record_mission_progress("cards_selected", 1)
 	_refresh_card_badges()
+
+
+## Arayüz: kart tıklandı / 1-2-3 / kol X-A-B.
+func _on_card_selected(card: Dictionary) -> void:
+	if not _card_selection_open:
+		return
+	var index: int = -1
+	for i: int in range(_current_choices.size()):
+		if _current_choices[i].get("uid", null) == card.get("uid", null) and String(_current_choices[i].get("id", "")) == String(card.get("id", "")):
+			index = i
+			break
+	if index >= 0:
+		submit_card_decision(_make_card_decision("pick", index))
 
 
 func _on_reroll_requested() -> void:
 	if not _card_selection_open or remaining_rerolls <= 0:
 		return
-	remaining_rerolls -= 1
-	var exclude: Array[String] = []
-	for card: Dictionary in _current_choices:
-		exclude.append(String(card.get("id", "")))
-	_current_choices = SkillCardDatabase.roll_card_choices(CARD_CHOICE_COUNT, GameState.vip_level, exclude)
-	_card_overlay.open_choices(_current_choices, remaining_rerolls, _current_lap_info)
-	AudioManager.play_card_open()
-	AudioManager.set_engine_paused(true)
+	submit_card_decision(_make_card_decision("reroll"))
+
+
+## Kart penceresi geri sayımı + yarış bitti / sürüş bitti ise otomatik kapanış (her kare).
+func _update_card_window() -> void:
+	if not _card_selection_open or bool(_card_offer.get("freeze", false)):
+		return
+	if player == null or player.has_finished or race_state != RaceState.RACING:
+		_apply_card_decision(_make_card_decision("auto"))
+		return
+	var total: float = CARD_DECISION_SECONDS * float(Engine.physics_ticks_per_second)
+	var left: float = maxf(float(int(_card_offer.get("deadline_tick", 0)) - sim_tick), 0.0)
+	_card_overlay.set_countdown(left / maxf(total, 1.0), left / float(Engine.physics_ticks_per_second))
 
 
 ## GP modu sayaç metni: "Sonraki Kart: Tur 5" veya "BU TUR KART KAPISI AKTİF!".
@@ -2217,8 +2382,8 @@ func _start_red_flag() -> void:
 	_red_flag_active = true
 	AudioManager.set_engine_paused(true)
 	if _card_selection_open:
-		_card_overlay.close()
-		_card_selection_open = false
+		# Kırmızı bayrak: açık teklif otomatik seçimle kapanır (kart kaybolmaz).
+		_apply_card_decision(_make_card_decision("auto"))
 	get_tree().paused = true
 	var compounds: Array[int] = player.compounds_used.duplicate()
 	_red_flag_overlay.open_red_flag(_race_control.last_incident_text, get_player_position(), mini(player.current_lap, total_laps), total_laps,
@@ -2733,7 +2898,7 @@ func tutorial_begin_lights() -> void:
 ## Öğretici: kart seçim ekranını aç (kart dersi).
 func tutorial_open_card_selection() -> void:
 	if player != null:
-		_open_card_selection(0, player.current_lap)
+		_open_card_selection(0, player.current_lap, true)
 
 
 func tutorial_flash(text: String, color: Color, duration: float = 1.3) -> void:
@@ -2834,11 +2999,8 @@ func _check_ai_card_gates() -> void:
 				continue
 			taken[key] = true
 			_ai_gates_taken[car] = taken
-			var roll: Array[Dictionary] = SkillCardDatabase.roll_card_choices(1, 0)
-			if roll.is_empty():
-				continue
-			car.card_manager.apply_card(roll[0], car)
-			_announce_ai_card(car, roll[0])
+			submit_card_decision({"car_id": car.car_id, "tick": sim_tick, "lap": lap, "gate": gate_index,
+				"rerolls": 0, "kind": "pick", "index": 0})
 
 
 ## Oyuncunun hemen önündeki / arkasındaki rakip kart alırsa kısa bildirim.

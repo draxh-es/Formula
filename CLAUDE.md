@@ -457,3 +457,22 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
 - Test (Linux: `~/Applications/godot/Godot_v4.7.2-stable_linux.x86_64`): Red Bull Ring oto çizgi, aynı sürüşte hayalet
   farkı ±0.002 sn (deterministik), rekor 63.60; kol simülasyonu (menü odağı, panel içinde kalma, B kapatır, analog
   0.3/0.6/1.0 → 0.07/0.42/1.0, RT atak, Start duraklat + "Devam Et" odak); normal lig yarışı 8 araç + kartlar sorunsuz.
+
+## KART SEÇİMİ SÜRERKEN — online hazırlığı (kart-surerken dalı, 2026-11-30)
+- Karar: kart kapısında yarış **donmaz** (online'da 8 oyuncu = tur başına 8 donma, kötüye kullanım). Normal yarış / GP / lig /
+  kariyer: aynanın altında kompakt şerit (`CardSelectionOverlay.drive_mode`, `CARD_SIZE_DRIVE`, `DRIVE_STRIP_TOP`), geri sayım
+  `RaceManager.CARD_DECISION_SECONDS` 8 sn (fizik tick'iyle: `sim_tick` / `_card_offer.deadline_tick`); süre dolunca en yüksek
+  nadirlik (eşitlikte ilk) otomatik. Şerit açıkken anlık mesajlar aşağı kayar (`_set_flash_box_below_cards`).
+  Yalnız öğretici dondurur (`_open_card_selection(gate, lap, freeze=true)`; tam ekran eski görünüm).
+- Tuşlar (sürüş modu): klavye 1/2/3, R yenile; kol **X/A/B = kart 1/2/3, Y yenile** (D-pad direksiyonda kalır; overlay `_input`'ta
+  olayı yutar → X'in ERS'i / Y'nin oto çizgisi tetiklenmez). ESC duraklatma çalışır; duraklatmada şerit gizli ve girdi almaz.
+- Yeni kapı gelirse / oyuncu bitirirse / kırmızı bayrak → açık teklif otomatik seçimle kapanır.
+- **Karar olayı** (tek giriş): `RaceManager.submit_card_decision({car_id, tick, lap, gate, rerolls, kind: pick|auto|reroll, index})`
+  → kuyruğa (`_pending_card_decisions`), bir sonraki fizik tick başında `_apply_card_decision` (donmuşsa hemen). Yerel UI, AI
+  (`_check_ai_card_gates`) ve ileride ağ aynı yolu kullanır; oyuncu kararı açık teklifle (lap/gate/rerolls) eşleşmezse yok sayılır.
+- **Deterministik teklif:** `SkillCardDatabase.make_offer_rng(race_seed, car_id, lap, gate, reroll)`; `roll_card_choices(.., rng)`.
+  Yenilemeler zincirli (`_build_card_offer`: her yenileme öncekinin kartlarını dışlar). `race_config["race_seed"]` (verilmezse
+  rastgele; online'da sunucu verir). Aynı tohum → iki koşuda aynı 10 teklif (doğrulandı). Rakip = 1 kart, VIP 0.
+- Henüz deterministik OLMAYAN: kapı geçişi `_process`'te algılanıyor (fizik tick'ine taşınmalı), ışık sönme gecikmesi `_rng`.
+- Test: Silverstone 8 araç 5 tur, 10 teklif, `paused_while_open=0`, otomatik seçim tam 480 tick, 1/2/3 / R / kol X doğru kart,
+  X'te ERS tetiklenmedi, 8/8 bitiş; öğretici kart dersi donup 1 ile kapanıyor; zamana karşı kart açmıyor.

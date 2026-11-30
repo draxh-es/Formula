@@ -256,7 +256,7 @@ static func get_category_color(category: String) -> Color:
 # RASTGELE SEÇİM
 # ==============================================================================
 ## GameConstants.RARITY_DATA ağırlıkları + VIP_DATA nadirlik şans bonusu ile nadirlik seçer.
-static func roll_rarity(vip_level: int = 0) -> int:
+static func roll_rarity(vip_level: int = 0, rng: RandomNumberGenerator = null) -> int:
 	var level: int = clampi(vip_level, 0, GameConstants.MAX_VIP_LEVEL)
 	var luck: float = 0.0
 	if GameConstants.VIP_DATA.has(level):
@@ -267,7 +267,7 @@ static func roll_rarity(vip_level: int = 0) -> int:
 		total += float(weights.get(rarity, 0.0))
 	if total <= 0.0:
 		return GameConstants.Rarity.COMMON
-	var roll: float = _get_rng().randf() * total
+	var roll: float = (rng if rng != null else _get_rng()).randf() * total
 	var cumulative: float = 0.0
 	for rarity: int in GameConstants.Rarity.values():
 		cumulative += float(weights.get(rarity, 0.0))
@@ -278,8 +278,11 @@ static func roll_rarity(vip_level: int = 0) -> int:
 
 ## Birbirinden farklı `count` kart ID'si seçer; her birine nadirlik atar ve kesin değerleri hesaplar.
 ## exclude_ids: mümkünse tekrar gelmemesi gereken kart ID'leri (ör. yenilemede mevcut seçenekler).
-static func roll_card_choices(count: int = 3, vip_level: int = 0, exclude_ids: Array[String] = []) -> Array[Dictionary]:
-	var rng: RandomNumberGenerator = _get_rng()
+## rng: verilirse (ör. make_offer_rng) teklif deterministiktir — online'da sunucu ve istemci aynı kartları üretir.
+static func roll_card_choices(count: int = 3, vip_level: int = 0, exclude_ids: Array[String] = [],
+		rng: RandomNumberGenerator = null) -> Array[Dictionary]:
+	if rng == null:
+		rng = _get_rng()
 	var preferred: Array[String] = []
 	var fallback: Array[String] = []
 	for template: Dictionary in CARD_TEMPLATES:
@@ -296,7 +299,7 @@ static func roll_card_choices(count: int = 3, vip_level: int = 0, exclude_ids: A
 	var choices: Array[Dictionary] = []
 	var wanted: int = clampi(count, 1, pool.size())
 	for i: int in range(wanted):
-		choices.append(build_card(pool[i], roll_rarity(vip_level)))
+		choices.append(build_card(pool[i], roll_rarity(vip_level, rng)))
 	return choices
 
 
@@ -398,6 +401,13 @@ static func _format_number(value: float) -> String:
 
 static func _v(values: Dictionary, key: String) -> float:
 	return float(values.get(key, 0.0))
+
+
+## Kart teklifi tohumu: (yarış tohumu, araç kimliği, tur, kapı, yenileme sırası) → aynı girdi = aynı 3 kart.
+static func make_offer_rng(race_seed: int, car_key: String, lap: int, gate: int, reroll: int) -> RandomNumberGenerator:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = hash([race_seed, car_key, lap, gate, reroll])
+	return rng
 
 
 # ==============================================================================

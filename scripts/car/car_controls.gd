@@ -9,7 +9,8 @@ extends RefCounted
 ##   • Oyuncu: steer (A/D, ←/→) + manual_slow ("Yavaşla", S / ↓ — yalnızca düzlükte etkili).
 ##     + attack ("Atak", W / ↑ — geç fren, erken gaz; kalkışta tepki tuşu).
 ##   • AI: steer (F1AIDriver) — gaz/fren oyuncuyla aynı otomatik pilottan gelir.
-##   • İleride online: ağdan gelen girdiler aynı alanlara yazılır.
+##   • İleride online: ağdan gelen girdiler aynı alanlara yazılır. Kart seçimleri ayrı bir olaydır:
+##     RaceManager.submit_card_decision (bkz. CLAUDE.md "KART SEÇİMİ SÜRERKEN").
 
 var throttle: float = 0.0
 var brake: float = 0.0
