@@ -222,6 +222,10 @@ const KEY_SOFT_T0: float = 0.06
 const KEY_SOFT_START: float = 0.25
 static var key_soft_full: float = 0.40
 const KEY_SOFT_FOLLOW_RATE: float = 30.0
+## Gamepad: analog çubuk direksiyonu doğrudan verir (basma süresi yumuşatması yok). Ölü bölgeden sonra
+## üstel eğri (küçük itiş = ince düzeltme), hedefe bu hızla yaklaşır.
+const PAD_STEER_RATE: float = 14.0
+const PAD_STEER_EXPONENT: float = 1.25
 var _key_dir: float = 0.0
 var _key_hold: float = 0.0
 
@@ -964,7 +968,14 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 		var press_rate: float = keyboard_rate_heading if physics.heading_model else KEYBOARD_STEER_RATE
 		var release_rate: float = keyboard_release_heading if physics.heading_model else KEYBOARD_STEER_RELEASE
 		var steer_target: float = axis
-		if physics.heading_model and keyboard_soft_steer:
+		var pad_steer: bool = PadInput.using_gamepad
+		if pad_steer:
+			steer_target = signf(axis) * pow(absf(axis), PAD_STEER_EXPONENT)
+			press_rate = PAD_STEER_RATE
+			release_rate = PAD_STEER_RATE
+			_key_dir = 0.0
+			_key_hold = 0.0
+		elif physics.heading_model and keyboard_soft_steer:
 			# Yumuşak dönüş: direksiyon tuşa basma süresiyle orantılı (kısa basış = küçük düzeltme, uzun = tam).
 			if absf(axis) > 0.05:
 				if signf(axis) != _key_dir:
@@ -1482,6 +1493,11 @@ func _record_timing() -> void:
 func _shift_distance(amount: float) -> void:
 	distance_on_track = spline.wrap_distance(distance_on_track + amount)
 	total_distance += amount
+
+
+## Son fizik tick'inin dünya dönüşümü (interpolasyonsuz). Zamana karşı hayalet kaydı okur.
+func get_physics_transform() -> Transform3D:
+	return _xf_curr
 
 
 ## Fizik durumundan dünya dönüşümü. teleport = true (yerleştirme / kayıt / kırmızı bayrak):

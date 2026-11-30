@@ -82,6 +82,9 @@ var progress_intro_seen: bool = false
 var tutorial_completed: bool = false
 ## Çalışma zamanı: öğretici yarışında görev ilerlemesi sayılmaz (kayda yazılmaz).
 var mission_progress_enabled: bool = true
+## Zamana karşı rekorları: {pist_id: {"time": sn, "date": unix sn, "driver": pilot_id}} (kayda yazılır).
+## Hayalet tur verisi kayıttan AYRI dosyada (user://ghosts/<pist>.json, GhostData).
+var time_trial_records: Dictionary = {}
 ## Aşama 13: Yarış Modları ekranında açılacak alt görünüm ("season").
 var requested_race_modes_view: String = ""
 
@@ -127,6 +130,7 @@ func reset_to_defaults(emit_signals: bool = true) -> void:
 	dev_mode_unlocked = false
 	progress_intro_seen = false
 	tutorial_completed = false
+	time_trial_records = {}
 	vip_last_claim_date = ""
 	coins = STARTING_COINS
 	diamonds = STARTING_DIAMONDS
@@ -1448,6 +1452,7 @@ func export_save_dictionary() -> Dictionary:
 		"dev_mode_unlocked": dev_mode_unlocked,
 		"progress_intro_seen": progress_intro_seen,
 		"tutorial_completed": tutorial_completed,
+		"time_trial_records": time_trial_records.duplicate(true),
 		"vip_last_claim_date": vip_last_claim_date,
 		"coins": coins,
 		"diamonds": diamonds,
@@ -1484,6 +1489,7 @@ func apply_save_dictionary(data: Dictionary) -> void:
 	dev_mode_unlocked = SaveManager.sanitize_bool(data.get("dev_mode_unlocked", false), false)
 	progress_intro_seen = SaveManager.sanitize_bool(data.get("progress_intro_seen", false), false)
 	tutorial_completed = SaveManager.sanitize_bool(data.get("tutorial_completed", false), false)
+	time_trial_records = _sanitize_time_trial_records(data.get("time_trial_records", {}))
 	vip_last_claim_date = SaveManager.sanitize_string(data.get("vip_last_claim_date", ""), "")
 	coins = SaveManager.sanitize_int(data.get("coins", STARTING_COINS), STARTING_COINS, 0)
 	diamonds = SaveManager.sanitize_int(data.get("diamonds", STARTING_DIAMONDS), STARTING_DIAMONDS, 0)
@@ -1682,3 +1688,54 @@ func complete_tutorial() -> bool:
 ## Öğretici yarış ayarı (Red Bull Ring, oyuncu + 2 park edilmiş yardımcı araç, uzun tur sayısı; director bitirir).
 func make_tutorial_race_config() -> Dictionary:
 	return {"mode": "normal", "race_type": "tutorial", "track_id": "red_bull_ring", "car_count": 3, "total_laps": 30}
+
+
+# ==============================================================================
+# ZAMANA KARŞI (gamepad-hayalet dalı)
+# ==============================================================================
+## Zamana karşı yarış ayarı: tek araç, seçilen pist, sınırsız tur (oyuncu menüden çıkar).
+func make_time_trial_race_config(track_id: String) -> Dictionary:
+	return {"mode": "normal", "race_type": "time_trial", "track_id": track_id, "car_count": 1, "total_laps": 999}
+
+
+## Pistteki en iyi zamana karşı turu (sn); yoksa 0.
+func get_time_trial_best(track_id: String) -> float:
+	var record: Variant = time_trial_records.get(track_id, null)
+	if record is Dictionary:
+		return float((record as Dictionary).get("time", 0.0))
+	return 0.0
+
+
+## Yeni tur rekorsa kaydeder. Döndürür: rekor kırıldı mı.
+func submit_time_trial_lap(track_id: String, lap_time: float) -> bool:
+	if lap_time <= 0.0 or track_id.is_empty():
+		return false
+	var best: float = get_time_trial_best(track_id)
+	if best > 0.0 and lap_time >= best:
+		return false
+	time_trial_records[track_id] = {
+		"time": lap_time,
+		"date": int(Time.get_unix_time_from_system()),
+		"driver": String(get_active_driver_data().get("id", "")),
+	}
+	save_now()
+	return true
+
+
+func _sanitize_time_trial_records(value: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if not (value is Dictionary):
+		return out
+	for key: Variant in (value as Dictionary).keys():
+		var entry: Variant = (value as Dictionary)[key]
+		if not (entry is Dictionary):
+			continue
+		var time: float = SaveManager.sanitize_float((entry as Dictionary).get("time", 0.0), 0.0, 0.0, 3600.0)
+		if time <= 0.0:
+			continue
+		out[String(key)] = {
+			"time": time,
+			"date": SaveManager.sanitize_int((entry as Dictionary).get("date", 0), 0, 0),
+			"driver": SaveManager.sanitize_string((entry as Dictionary).get("driver", ""), ""),
+		}
+	return out

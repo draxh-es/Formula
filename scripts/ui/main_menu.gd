@@ -625,7 +625,7 @@ func _make_practice_section() -> Control:
 	var texts: VBoxContainer = VBoxContainer.new()
 	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	texts.add_child(UiKit.make_label("ANTRENMAN", 16, COLOR_TEXT, true))
-	var detail: Label = UiKit.make_label("Öğretici ile sürüşü adım adım öğren, ödülsüz serbest sürüşle aracı tanı veya 25 pisti 3D olarak incele.", 13, COLOR_TEXT_DIM)
+	var detail: Label = UiKit.make_label("Öğretici ile sürüşü adım adım öğren, zamana karşı hayaletinle yarış, ödülsüz serbest sürüşle aracı tanı veya 25 pisti 3D olarak incele.", 13, COLOR_TEXT_DIM)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	texts.add_child(detail)
 	row.add_child(texts)
@@ -634,6 +634,10 @@ func _make_practice_section() -> Control:
 	tutorial.custom_minimum_size.x = 200
 	tutorial.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(tutorial)
+	var time_trial: Button = UiKit.make_button("Zamana Karşı", func() -> void: add_child(TimeTrialPanel.new()), false, 15, 44.0)
+	time_trial.custom_minimum_size.x = 170
+	time_trial.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(time_trial)
 	var practice: Button = UiKit.make_button("Serbest Antrenman", func() -> void: get_tree().change_scene_to_file(TEST_DRIVE_SCENE), false, 15, 44.0)
 	practice.custom_minimum_size.x = 200
 	practice.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -857,6 +861,8 @@ func _make_clickable_chip(label: Label, screen_id: String, tooltip: String) -> P
 		if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			AudioManager.play_ui_click()
 			_on_navigation_requested(screen_id))
+	chip.set_meta("pad_key", "chip:" + screen_id)
+	PadInput.make_clickable(chip, func() -> void: _on_navigation_requested(screen_id))
 	return chip
 
 
@@ -889,6 +895,8 @@ func _make_currency_chip(icon: String, value_label: Label, accent: Color, screen
 		if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			AudioManager.play_ui_click()
 			_on_navigation_requested(screen_id))
+	chip.set_meta("pad_key", "chip:" + screen_id)
+	PadInput.make_clickable(chip, func() -> void: _on_navigation_requested(screen_id))
 	return chip
 
 

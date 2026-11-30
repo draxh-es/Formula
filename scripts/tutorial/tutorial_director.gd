@@ -840,8 +840,9 @@ func _close_modal() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _modal == null or not is_instance_valid(_modal):
 		return
-	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
-		var key: int = (event as InputEventKey).keycode
+	var pad_accept: bool = event is InputEventJoypadButton and event.is_action_pressed("ui_accept") and not event.is_echo()
+	if pad_accept or (event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo):
+		var key: int = KEY_ENTER if pad_accept else (event as InputEventKey).keycode
 		if key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
 			get_viewport().set_input_as_handled()
 			if _state == "welcome":

@@ -74,7 +74,8 @@ func setup(info: Dictionary) -> void:
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 26)
 	grid.add_theme_constant_override("v_separation", 6)
-	_add_fact(grid, "TUR", "%d" % int(info.get("laps", 5)))
+	var laps_text: String = String(info.get("laps_text", ""))
+	_add_fact(grid, "TUR", laps_text if not laps_text.is_empty() else "%d" % int(info.get("laps", 5)))
 	_add_fact(grid, "ARAÇ", "%d" % int(info.get("cars", 8)))
 	_add_fact(grid, "PİST UZUNLUĞU", "%s m" % UiKit.format_number(roundi(float(track.get("length_meters", 0.0)))))
 	_add_fact(grid, "START SIRAN", "P%d" % int(info.get("grid", 1)))
@@ -93,7 +94,7 @@ func setup(info: Dictionary) -> void:
 
 	_start_button = UiKit.make_button("BAŞLA  ▶", _request_start, true, 24, 60.0)
 	vbox.add_child(_start_button)
-	var hint: Label = UiKit.make_label("Enter / Space ile de başlayabilirsin", 12, GameTheme.COLOR_TEXT_DIM)
+	var hint: Label = UiKit.make_label("Kolda A ile de başlayabilirsin" if PadInput.using_gamepad else "Enter / Space ile de başlayabilirsin", 12, GameTheme.COLOR_TEXT_DIM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(hint)
 	UiFx.enter(card, 0.0, 0.3)
@@ -123,6 +124,11 @@ func _make_badge_row(icon: String, caption: String, value: String, color: Color)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _started:
+		return
+	if event is InputEventJoypadButton and event.is_action_pressed("ui_accept") and not event.is_echo():
+		get_viewport().set_input_as_handled()
+		AudioManager.play_ui_confirm()
+		_request_start()
 		return
 	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
 		var key: int = (event as InputEventKey).keycode

@@ -31,6 +31,7 @@ var _cards_row: HBoxContainer
 var _reroll_button: Button
 var _content: VBoxContainer
 var _built: bool = false
+var _hint_label: Label
 
 
 func _ready() -> void:
@@ -51,8 +52,11 @@ func open_choices(cards: Array[Dictionary], remaining_rerolls: int, lap_info: St
 	_hovered_index = -1
 	_input_unlock_msec = Time.get_ticks_msec() + int(INPUT_LOCK_TIME * 1000.0)
 	_subtitle_label.text = lap_info
+	_hint_label.text = "←/→ ile seç, A ile al  •  Y: Yenile" if PadInput.using_gamepad else "Tıkla veya 1 / 2 / 3 tuşuna bas  •  R: Yenile"
 	_rebuild_cards()
 	_update_reroll_button()
+	if PadInput.using_gamepad:
+		_move_pad_highlight(0)
 
 	var was_visible: bool = visible
 	visible = true
@@ -89,6 +93,9 @@ func is_open() -> bool:
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		_handle_pad_input(event)
+		return
 	if not (event is InputEventKey):
 		return
 	var key_event: InputEventKey = event as InputEventKey
@@ -110,6 +117,38 @@ func _input(event: InputEvent) -> void:
 			return
 	get_viewport().set_input_as_handled()
 	_try_select(index)
+
+
+## Gamepad: ←/→ (D-pad / sol çubuk) kart seç, A al, Y yenile.
+func _handle_pad_input(event: InputEvent) -> void:
+	var handled: bool = true
+	if event.is_action_pressed("ui_left", true):
+		_move_pad_highlight(-1)
+	elif event.is_action_pressed("ui_right", true):
+		_move_pad_highlight(1)
+	elif event.is_action_pressed("ui_accept") and not event.is_echo():
+		if _hovered_index < 0:
+			_move_pad_highlight(0)
+		else:
+			_try_select(_hovered_index)
+	elif event is InputEventJoypadButton and (event as InputEventJoypadButton).pressed \
+			and (event as InputEventJoypadButton).button_index == JOY_BUTTON_Y:
+		_on_reroll_pressed()
+	else:
+		handled = false
+	if handled:
+		get_viewport().set_input_as_handled()
+
+
+func _move_pad_highlight(step: int) -> void:
+	if _card_panels.is_empty():
+		return
+	var index: int = 1 if _hovered_index < 0 else clampi(_hovered_index + step, 0, _card_panels.size() - 1)
+	index = mini(index, _card_panels.size() - 1)
+	if _hovered_index >= 0 and _hovered_index != index:
+		_on_card_hover(_hovered_index, false)
+	_on_card_hover(index, true)
+	AudioManager.play_ui_hover()
 
 
 func _on_card_gui_input(event: InputEvent, index: int) -> void:
@@ -228,13 +267,15 @@ func _build() -> void:
 
 	_reroll_button = UiKit.make_button("Kartları Yenile", _on_reroll_pressed, false, 15, 40.0)
 	_reroll_button.custom_minimum_size.x = 300.0
+	# Gamepad: kart seçimi overlay'in kendi girdisiyle (←/→, A, Y); buton otomatik odak almaz.
+	_reroll_button.set_meta("pad_skip", true)
 	_reroll_button.add_theme_stylebox_override("disabled", UiKit.make_style(Color(0.08, 0.09, 0.11, 0.9), 6, UiKit.COLOR_BORDER, 1, 12, 4))
 	_reroll_button.add_theme_color_override("font_disabled_color", UiKit.COLOR_TEXT_DIM.darkened(0.2))
 	footer.add_child(_reroll_button)
 
-	var hint: Label = UiKit.make_label("Tıkla veya 1 / 2 / 3 tuşuna bas  •  R: Yenile", 12, UiKit.COLOR_TEXT_DIM)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_content.add_child(hint)
+	_hint_label = UiKit.make_label("", 12, UiKit.COLOR_TEXT_DIM)
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_content.add_child(_hint_label)
 
 
 func _update_reroll_button() -> void:

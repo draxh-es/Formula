@@ -281,6 +281,13 @@ func _create_driver_card(driver: Dictionary) -> Control:
 
 	_ignore_mouse_recursive(vbox)
 	card.gui_input.connect(_on_card_gui_input.bind(driver_id))
+	# Gamepad: A ile seç; seçili pilotta tekrar A → aktif pilot yap (fareyle çift tıklama gibi).
+	card.set_meta("pad_key", "driver:" + driver_id)
+	PadInput.make_clickable(card, func() -> void:
+		if _selected_id == driver_id and GameState.is_driver_unlocked(driver_id):
+			GameState.select_driver(driver_id)
+		_selected_id = driver_id
+		_refresh_all())
 	return card
 
 

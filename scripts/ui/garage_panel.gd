@@ -415,6 +415,7 @@ func _create_slot(part_type: int) -> Control:
 	_ignore_mouse_recursive(row)
 	if not uid.is_empty():
 		slot.gui_input.connect(_on_part_gui_input.bind(uid))
+		_make_pad_clickable(slot, uid, "slot")
 	return slot
 
 
@@ -657,7 +658,19 @@ func _create_inventory_card(part: Dictionary) -> Control:
 
 	_ignore_mouse_recursive(vbox)
 	card.gui_input.connect(_on_part_gui_input.bind(uid))
+	_make_pad_clickable(card, uid, "inv")
 	return card
+
+
+## Gamepad: A ile parça seç; seçili parçaya tekrar A → tak (fareyle çift tıklama gibi).
+func _make_pad_clickable(control: Control, uid: String, prefix: String) -> void:
+	control.set_meta("pad_key", "%s:%s" % [prefix, uid])
+	PadInput.make_clickable(control, func() -> void:
+		if _selected_uid == uid and not GameState.is_part_equipped(uid):
+			GameState.equip_part(uid)
+			return
+		_selected_uid = uid
+		_refresh_all())
 
 
 # ==============================================================================

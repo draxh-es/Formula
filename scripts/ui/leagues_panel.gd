@@ -140,6 +140,10 @@ func _rebuild_leagues() -> void:
 			if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 				_view_league = index
 				_refresh_all())
+		card.set_meta("pad_key", "league:%d" % index)
+		PadInput.make_clickable(card, func() -> void:
+			_view_league = index
+			_refresh_all())
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		card.add_child(row)

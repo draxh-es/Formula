@@ -430,3 +430,30 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
   (yalnız `driver_*`; genel stat bonusu yok, tempo yine `skill_pace`). 8 araç Silverstone: Leclerc 31 çıkış ivmesi,
   Piastri sollama ivmesi, Hülkenberg kalkış, Alonso / Gasly koridor. (`_notify_driver_passive` HUD bildirimi yalnız oyuncu.)
 - Regresyon: öğretici 12/12, GP 22/22, manuel Monaco 62.4, Elit AI (kartlı) Monaco 60.2 / 8 pist dışı.
+
+## GAMEPAD + ZAMANA KARŞI / HAYALET (gamepad-hayalet dalı, 2026-11-30)
+- **Gamepad:** autoload `PadInput` (scripts/autoload/pad_input.gd, UiFx'ten sonra). Son girdi cihazını izler
+  (`using_gamepad`, `device_changed`), `hint(action)` ekran tuş adı (klavye "L" / kol "Y"). Kol modunda tüm butonlar
+  odaklanabilir (UiKit butonları normalde FOCUS_NONE) + sarı odak çerçevesi; odak yoksa / arkada kaldıysa en üst katmandaki
+  (CanvasLayer, sonra tam ekran fareyi tutan overlay = "screen blocker") PRIMARY/GOLD ya da `pad_default` butona geçer;
+  D-pad odağı açık pencerenin dışına kaçarsa geri alınır. `pad_key` meta'sı yeniden kurulan ekranda aynı öğeye döner,
+  `pad_skip` meta'sı odaktan hariç tutar. Fareyle tıklanan paneller `PadInput.make_clickable(control, callback)`
+  (garaj parçası / pilot kartı: A seç, seçiliyken A tak/aktif yap; lig kartı; ana menü çipleri).
+  Godot varsayılanında ui_accept/ui_cancel'da kol yok → PadInput A/B ekler. Yarışta `PadInput.focus_blocker = RaceManager`
+  (`pad_focus_blocked()`: yarış akarken odak kapalı; duraklatma / kart / brifing / sonuç / tanıtımda açık).
+- Kol düzeni (project.godot): sol çubuk X + D-pad ←→ direksiyon, RT / D-pad ↑ Atak, LT / D-pad ↓ Yavaşla, X ERS, Y Oto çizgi,
+  LB Pit, RB Pilot yolu (F4), Back Araç analizi (F3), Start Duraklat. Kart seçimi: ←/→ + A, Y yenile. Tanıtım/öğretici: A.
+- Analog direksiyon (`F1Car`, `PadInput.using_gamepad`): hedef = işaret·|eksen|^`PAD_STEER_EXPONENT` 1.25 (eylem ölü bölgesi
+  0.2 sonrası), oran `PAD_STEER_RATE` 14; klavyenin basma süresi yumuşatması kolda yok.
+- **Zamana karşı** (race_type `"time_trial"`, `GameState.make_time_trial_race_config(pist)`): Yarış sekmesi → Antrenman →
+  "Zamana Karşı" (`TimeTrialPanel`, 25 pist + rekor). Tek araç (grid 2 kurulur, yalnız oyuncu kalır, pole), 999 tur,
+  kart / görev / ödül yok, kart paneli gizli, tur etiketi "TUR n". `TimeTrialController` (RaceManager çocuğu,
+  process_physics_priority 10 → araç fiziğinden sonra örnek): Tur 1 ÇIKIŞ TURU (süre yok, hayalet/fark yok); zamanlı
+  turlarda çim = GEÇERSİZ. Rekor `GameState.time_trial_records` {pist: {time, date, driver}} (kayda yazılır,
+  `submit_time_trial_lap`). Hayalet `GhostData` (30 Hz örnek: t, tur içi d, x/y/z, yaw, pitch, gövde açısı) →
+  `user://ghosts/<pist>.json` (kayıttan ayrı; pist uzunluğu farkı > 0.5 m → geçersiz; testlerde `GhostData.ghost_dir`
+  değiştir!). `GhostCar`: tasarımlı F1CarVisual, tek renk yarı saydam mavi, oyuncuya yakınken daha saydam, çarpışma yok.
+  HUD: REKOR / SON TUR / canlı FARK (aynı mesafede zaman farkı, yeşil önde / kırmızı geride).
+- Test (Linux: `~/Applications/godot/Godot_v4.7.2-stable_linux.x86_64`): Red Bull Ring oto çizgi, aynı sürüşte hayalet
+  farkı ±0.002 sn (deterministik), rekor 63.60; kol simülasyonu (menü odağı, panel içinde kalma, B kapatır, analog
+  0.3/0.6/1.0 → 0.07/0.42/1.0, RT atak, Start duraklat + "Devam Et" odak); normal lig yarışı 8 araç + kartlar sorunsuz.

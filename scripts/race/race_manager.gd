@@ -115,6 +115,10 @@ var skip_intro: bool = false
 var _intro_overlay: RaceIntroOverlay = null
 ## Öğretici modu (race_type "tutorial"): kart kapıları / ödül / görev ilerlemesi kapalı, TutorialDirector yönetir.
 var tutorial_mode: bool = false
+## Zamana karşı modu (race_type "time_trial"): tek araç, sınırsız tur, hayalet; TimeTrialController yönetir.
+var time_trial_mode: bool = false
+var time_trial: TimeTrialController = null
+var _hint_label: Label = null
 ## Rakip kart kapıları: araç → önceki pist oranı / alınan "tur_kapı" anahtarları.
 ## Rakipler kart alsın mı (test / ayar için).
 static var ai_cards_enabled: bool = true
@@ -222,6 +226,14 @@ func _ready() -> void:
 	camera.set_target(player)
 	_setup_effects()
 	_build_hud()
+	if time_trial_mode:
+		time_trial = TimeTrialController.new()
+		time_trial.name = "TimeTrial"
+		time_trial.setup(self, player, spline, String(track_data.get("id", "")))
+		add_child(time_trial)
+	# Gamepad: yarış sürerken menü odağı kapalı; tuş ipuçları cihaza göre.
+	PadInput.focus_blocker = self
+	PadInput.device_changed.connect(_on_input_device_changed)
 	EventBus.mission_completed.connect(_on_mission_completed)
 	_update_card_gate_visibility()
 	_update_standings()
@@ -350,8 +362,45 @@ func _refresh_auto_line_label() -> void:
 	if _auto_line_label == null:
 		return
 	var enabled: bool = player != null and player.auto_line_enabled
-	_auto_line_label.text = "OTO ÇİZGİ: %s  [L]" % ("AÇIK" if enabled else "KAPALI")
+	_auto_line_label.text = "OTO ÇİZGİ: %s  [%s]" % ["AÇIK" if enabled else "KAPALI", PadInput.hint("auto_racing_line")]
 	_auto_line_label.add_theme_color_override("font_color", UiKit.COLOR_SUCCESS if enabled else UiKit.COLOR_TEXT_DIM)
+
+
+## Gamepad: yarış akarken (duraklatma / kart / brifing / sonuç ekranı açık değilken) menü odağı kapalı.
+func pad_focus_blocked() -> bool:
+	if get_tree().paused or _card_selection_open or _red_flag_active:
+		return false
+	if (_gp_overlay != null and _gp_overlay.visible) or (_results_panel != null and _results_panel.visible):
+		return false
+	if is_instance_valid(_intro_overlay):
+		return false
+	if tutorial_director != null and tutorial_director.call("is_blocking_pause"):
+		return false
+	return race_state == RaceState.LIGHTS or race_state == RaceState.RACING or race_state == RaceState.FINISHED
+
+
+func _on_input_device_changed(_using_gamepad: bool) -> void:
+	_refresh_hint_label()
+	_refresh_auto_line_label()
+
+
+func _refresh_hint_label() -> void:
+	if _hint_label == null:
+		return
+	var parts: PackedStringArray = PackedStringArray([
+		"%s: Sür" % PadInput.hint("steer"),
+		"%s: Atak" % PadInput.hint("attack"),
+		"%s: ERS" % PadInput.hint("ers_boost"),
+		"%s: Yavaşla" % PadInput.hint("slow_down"),
+	])
+	if not PadInput.using_gamepad:
+		parts.append("TAB: Sıralama")
+	if _is_gp:
+		parts.append("%s: Pit" % PadInput.hint("pit_request"))
+	parts.append("%s: Araç Analizi" % PadInput.hint("car_analysis"))
+	parts.append("%s: Pilot Yolu" % PadInput.hint("pilot_path"))
+	parts.append("%s: Duraklat" % PadInput.hint("pause_race"))
+	_hint_label.text = "  •  ".join(parts)
 
 
 # ==============================================================================
@@ -372,6 +421,8 @@ func _read_config() -> void:
 
 	var car_count: int = int(config.get("car_count", int(mode_config.get("car_count", DEFAULT_CAR_COUNT))))
 	car_count = clampi(car_count, 2, 22)
+	var race_type_early: String = String(config.get("race_type", ""))
+	time_trial_mode = race_type_early == "time_trial"
 
 	# Aşama 11: rastgele pist (25 pist), üst üste aynı pist gelmez.
 	var track_id: String = String(config.get("track_id", "random"))
@@ -426,6 +477,14 @@ func _create_grid() -> void:
 		var decoded: Array[Dictionary] = _decode_grid(_resume_snapshot.get("grid", []))
 		if decoded.size() == grid.size():
 			grid = decoded
+	if time_trial_mode:
+		# Zamana karşı: pistte yalnızca oyuncu, pole pozisyonundan.
+		var solo: Array[Dictionary] = []
+		for entry: Dictionary in grid:
+			if bool(entry.get("is_player", false)):
+				entry["grid_position"] = 1
+				solo.append(entry)
+		grid = solo
 	_grid_entries = grid
 	for entry: Dictionary in grid:
 		var car: F1Car = F1Car.new()
@@ -541,6 +600,9 @@ func _on_car_lap_completed(car: F1Car, completed_lap: int, lap_time: float) -> v
 	if car != player and car.card_manager != null:
 		car.card_manager.on_player_lap_completed(car)
 	race_lap_completed.emit(car, completed_lap, lap_time)
+	# Zamana karşı: tur mesajlarını / rekoru TimeTrialController verir; görev ilerlemesi yok.
+	if time_trial_mode:
+		return
 	if car == player and race_state == RaceState.RACING:
 		GameState.record_mission_progress("laps_completed", 1)
 		if _is_gp:
@@ -756,7 +818,7 @@ func _update_card_gate_visibility() -> void:
 		return
 	var lap: int = player.current_lap if player != null else 1
 	var show_gates: bool = not _gate_ratios.is_empty() and _is_card_lap(lap) and lap <= total_laps
-	if player != null and player.has_finished:
+	if (player != null and player.has_finished) or time_trial_mode:
 		show_gates = false
 	builder.set_card_gates_visible(show_gates)
 
@@ -766,8 +828,8 @@ func _check_card_gates() -> void:
 	var curr_ratio: float = _get_player_ratio()
 	var prev_ratio: float = _prev_player_ratio
 	_prev_player_ratio = curr_ratio
-	# Öğretici: kart kapısını TutorialDirector açar.
-	if tutorial_mode:
+	# Öğretici: kart kapısını TutorialDirector açar. Zamana karşı: kart yok.
+	if tutorial_mode or time_trial_mode:
 		return
 	if race_state != RaceState.RACING or _card_selection_open or player == null:
 		return
@@ -1002,7 +1064,9 @@ func _build_hud() -> void:
 	hint_panel.offset_left = 14.0
 	hint_panel.offset_top = -12.0
 	hint_panel.offset_bottom = -12.0
-	hint_panel.add_child(UiKit.make_label("A/D: Sür  •  W: Atak  •  Q: ERS  •  S: Yavaşla  •  TAB: Sıralama  •  F3: Araç Analizi  •  F4: Pilot Yolu  •  ESC: Duraklat", 12, UiKit.COLOR_TEXT_DIM, true))
+	_hint_label = UiKit.make_label("", 12, UiKit.COLOR_TEXT_DIM, true)
+	hint_panel.add_child(_hint_label)
+	_refresh_hint_label()
 	_hud_root.add_child(hint_panel)
 
 	# Otomatik yarış çizgisi durumu (sağ alt köşe boş: mini harita / yetenekler sağ üstte).
@@ -1736,6 +1800,11 @@ func _open_race_intro() -> void:
 			mode_color = Color(1.0, 0.8, 0.18)
 			var boss: Dictionary = DriverDatabase.get_driver_by_id(String(_career_stage_data["boss_driver_id"]))
 			mode_title = "★ BOSS YARIŞI: %s  •  AŞAMA %d" % [_upper_tr(String(boss.get("name", "Boss"))), int(_career_stage_data["stage"])]
+	elif race_type == "time_trial":
+		mode_title = "ZAMANA KARŞI"
+		mode_color = TimeTrialController.COLOR_RECORD
+		var best: float = GameState.get_time_trial_best(String(track_data.get("id", "")))
+		target = "Rekoru kır: %s" % UiKit.format_lap_time(best) if best > 0.0 else "İlk geçerli turunla rekor koy"
 	elif race_type == "league":
 		var league: Dictionary = GameState.get_current_league()
 		mode_title = "%s LİGİ  •  HIZLI LİG YARIŞI" % _upper_tr(String(league.get("name", "")))
@@ -1751,7 +1820,8 @@ func _open_race_intro() -> void:
 		"cars": cars.size(),
 		"grid": player.grid_position if player != null else 1,
 		"target": target,
-		"rivals": F1AIDriver.get_skill_level_name(float(_grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL))),
+		"rivals": "Yok — kendi hayaletin" if time_trial_mode else F1AIDriver.get_skill_level_name(float(_grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL))),
+		"laps_text": "Sınırsız" if time_trial_mode else "",
 		"spline": spline,
 	})
 	_intro_overlay.start_requested.connect(func() -> void:
@@ -2465,7 +2535,7 @@ func _update_hud(dt: float) -> void:
 	if player == null:
 		return
 	var display_lap: int = mini(player.current_lap, total_laps)
-	_lap_label.text = "TUR %d/%d" % [display_lap, total_laps]
+	_lap_label.text = "TUR %d" % display_lap if time_trial_mode else "TUR %d/%d" % [display_lap, total_laps]
 	_lap_timer_label.text = UiKit.format_race_time(player.current_lap_time if race_state == RaceState.RACING else 0.0)
 	_race_hud.update_speed_display(player)
 	_update_skills_panel()
