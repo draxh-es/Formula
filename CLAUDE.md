@@ -476,3 +476,37 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
 - Henüz deterministik OLMAYAN: kapı geçişi `_process`'te algılanıyor (fizik tick'ine taşınmalı), ışık sönme gecikmesi `_rng`.
 - Test: Silverstone 8 araç 5 tur, 10 teklif, `paused_while_open=0`, otomatik seçim tam 480 tick, 1/2/3 / R / kol X doğru kart,
   X'te ERS tetiklenmedi, 8/8 bitiş; öğretici kart dersi donup 1 ile kapanıyor; zamana karşı kart açmıyor.
+
+## ONLINE YARIŞ (online dalı, 2026-12-01)
+- Kullanıcı kararları: Steam App ID HENÜZ YOK → önce Steam'den bağımsız ENet; model **lobi sahibi sunucu** (listen server);
+  **2–8 oyuncu, boş yerler AI** (toplam 8 araç). Online yarış para ödülü verir, kupa / kariyer ilerlemesi vermez.
+- Autoload **`NetSession`** (scripts/autoload/net_session.gd, PadInput'tan sonra). Tüm RPC'ler bu düğümde (/root/NetSession);
+  yarış içi olaylar `race_handler`'a (online RaceManager) iletilir. Taşıma YALNIZCA `_create_server_peer` / `_create_client_peer`
+  (ENet, port 24680/UDP). Lobi: `host(port)`, `join(ip, port)`, `leave()`, `players` {peer_id: {name, short_name, renkler, design,
+  status lobby|race}} (host `_sanitize_info` ile temizler), `lobby_settings` {track_id, total_laps}, PROTOCOL_VERSION uyuşmazsa ret.
+  `start_race()` (host, herkes lobide): `build_online_grid` insanlar (`car_id` = `net_<peer>`) + lig AI'si, tohumla karışık grid,
+  `race_type "online"`, `race_seed`, `online_grid` → herkes `GameState.launch_race`.
+- Yarış: her oyuncu KENDİ aracını kendi makinesinde simüle eder (gecikmesiz); host ayrıca AI'ları. Diğer araçlar
+  **proxy** (`F1Car.net_proxy`): fizik yok, `net_proxy_step` alınan durumları 0.1 sn gecikmeli tampondan interpolasyonla uygular
+  (paket yoksa 0.25 sn ileri tahmin). Durum `net_pack_state` (toplam mesafe, yanal, hız, gövde açısı, direksiyon, bayraklar, tur,
+  bitiş/en iyi/son tur, yanal hız) 30 Hz güvenilmez-sıralı (`NET_SEND_EVERY` 2); güvenlik: istemci yalnız kendi aracını, host AI'ları
+  gönderebilir. Yerel aracın temas / bloklama / koridor hesabı proxy'leri okur (yalnız kendi aracını değiştirir).
+  1 sn'den uzun paket gelmeyen proxy **hayalet** (`net_stale` → `is_out_of_play`, yarı saydam) — donan oyuncu kimseyi kilitlemez.
+- Start: herkes sahneyi yükleyince (`report_race_ready`, en fazla 15 sn) host `_rpc_begin_lights(gecikme)`; host sönünce
+  `send_lights_out`, istemciler 5 ışıkta bekler. Bitiş `send_finished` (güvenilir), kart alımı `send_card_taken` (bildirim).
+  Kopan oyuncu → aracı DNF "Bağlantı koptu"; host koparsa tüm proxy'ler DNF, oyuncu tek başına bitirebilir.
+  Online'da duraklatma yarışı durdurmaz (yalnız menü), yeniden başlatma yok; menüden çıkmak lobiden ayrılmaktır.
+  Sonuç ekranı "LOBİYE DÖN" → menü lobiyi açık açar (`_exit_tree` → `report_in_lobby`); host yalnız herkes lobideyken başlatır.
+- Arayüz: Yarış sekmesi → "ONLINE YARIŞ" kartı → `OnlineLobbyPanel` (ad, Lobi Kur + port, Katıl + IP; lobide oyuncu listesi,
+  LOBİ SAHİBİ / HAZIR / YARIŞTA, host için pist + tur seçimi ve YARIŞI BAŞLAT, host'un yerel IP'leri).
+- Test (iki headless süreç, 127.0.0.1, gerçek zamanlı — `--fixed-fps` KULLANMA, iki süreç farklı hızda koşar): Silverstone /
+  Monza 8 araç; aynı anda iki tarafın konum farkı 3–16 m (interpolasyon tamponu), bitiş sırası ve süreleri iki tarafta aynı
+  (0.17 sn içinde 3 araçlık bitiş dahil); menü → lobi → start akışı; yarış ortası kopma → host'ta DNF; donan istemci → hayalet,
+  host takılmaz. Pencereli yarış ekran görüntüsü alınamadı (ekran kilitliydi). Tek oyunculu yarış etkilenmedi.
+- **STEAM'E GEÇİŞ (App ID gelince):** GodotSteam GDExtension (Godot 4.7 uyumlu sürüm) + `steam_appid.txt`; `_create_server_peer` /
+  `_create_client_peer` → `SteamMultiplayerPeer` (create_host / connect_to_lobby); lobi: `Steam.createLobby` (arkadaşlara açık,
+  8 kişi), davet `activateGameOverlayInviteDialog`, katılma `join_requested` / `lobby_joined`; IP alanları yerine "Arkadaşını Davet Et"
+  + lobi listesi; oyuncu adı `Steam.getPersonaName()`. Steam Relay NAT'ı çözer (port açmak gerekmez). Test için App ID 480.
+- Bilinen eksikler: kapı geçişi `_process`'te (tam determinizm için fizik tick'ine taşınmalı); istemcide host AI'larının bitiş
+  bildirimi sonuç ekranı hesaplandıktan sonra gelebilir (tahmini süre görünür); oyuncu aracı istemci-otoritatif (hile koruması orta:
+  host yalnız kimlik doğrular, hız / konum makullüğü kontrolü yok); oturum ortası yeniden bağlanma yok.

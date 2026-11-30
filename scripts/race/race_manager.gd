@@ -88,6 +88,13 @@ var _pending_card_decisions: Array[Dictionary] = []
 var race_seed: int = 0
 ## Fizik tick sayacı (duraklatma / kırmızı bayrakta artmaz).
 var sim_tick: int = 0
+
+# --- ONLINE (NetSession, race_type "online") ---
+var online_mode: bool = false
+var _online_grid: Array = []
+## Durum paketi her NET_SEND_EVERY fizik tick'inde (60 Hz / 2 = 30 Hz).
+const NET_SEND_EVERY: int = 2
+var _net_lights_out_received: bool = false
 var _current_lap_info: String = ""
 var _card_overlay: CardSelectionOverlay
 var _skills_panel: PanelContainer
@@ -262,6 +269,11 @@ func _ready() -> void:
 		_open_gp_briefing()
 	elif tutorial_mode:
 		_start_tutorial()
+	elif online_mode:
+		# Online: ışıkları host başlatır (herkes sahneyi yükleyince).
+		NetSession.race_handler = self
+		UiKit.flash_message(_flash_box, "DİĞER OYUNCULAR BEKLENİYOR…", UiKit.COLOR_TEXT, 3.0)
+		NetSession.report_race_ready()
 	elif skip_intro or bool(_original_config.get("skip_intro", false)):
 		_begin_lights()
 	else:
@@ -320,10 +332,18 @@ func _physics_process(delta: float) -> void:
 		return
 	sim_tick += 1
 	_process_card_decisions()
+	var now: float = float(Time.get_ticks_usec()) / 1000000.0
 	for car: F1Car in cars:
-		car.process_car_interactions(cars, delta)
+		if car.net_proxy:
+			car.net_proxy_step(now)
 	for car: F1Car in cars:
-		car.physics_step(delta, cars)
+		if not car.net_proxy:
+			car.process_car_interactions(cars, delta)
+	for car: F1Car in cars:
+		if not car.net_proxy:
+			car.physics_step(delta, cars)
+	if online_mode and sim_tick % NET_SEND_EVERY == 0:
+		_net_send_states()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -335,7 +355,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _is_card_freeze_open() or (_gp_overlay != null and _gp_overlay.visible) or is_instance_valid(_intro_overlay) \
 				or (tutorial_director != null and tutorial_director.call("is_blocking_pause")):
 			return
-		_set_paused(not get_tree().paused)
+		_set_paused(not (_pause_panel.visible if online_mode else get_tree().paused))
 	elif event.is_action_pressed("attack") and not event.is_echo() and race_state == RaceState.LIGHTS and not _restart_lights \
 			and _lights_lit >= 1 and player != null and player.launch_reaction_enabled and not player.jump_start:
 		# Işıklar sönmeden Atak: erken kalkış (patinaj, geç ve zayıf kalkış).
@@ -458,6 +478,9 @@ func _read_config() -> void:
 	# Aşama 11: yarış türü (career / league / gp) ve AI tempo / boss seçenekleri.
 	var race_type: String = String(config.get("race_type", "gp" if _is_gp else "league"))
 	tutorial_mode = race_type == "tutorial"
+	online_mode = race_type == "online" and NetSession.is_online
+	if online_mode:
+		_online_grid = (config.get("online_grid", []) as Array).duplicate(true)
 	race_config = {
 		"mode": mode,
 		"race_type": race_type,
@@ -494,6 +517,17 @@ func _create_grid() -> void:
 		var decoded: Array[Dictionary] = _decode_grid(_resume_snapshot.get("grid", []))
 		if decoded.size() == grid.size():
 			grid = decoded
+	if online_mode:
+		# Online: grid'i host kurdu (insanlar + AI). Yerel peer'in girdisi oyuncu aracıdır.
+		var online: Array[Dictionary] = []
+		var me: int = NetSession.local_id()
+		for raw: Variant in _online_grid:
+			if not (raw is Dictionary):
+				continue
+			var entry_net: Dictionary = (raw as Dictionary).duplicate()
+			entry_net["is_player"] = int(entry_net.get("peer_id", 0)) == me
+			online.append(entry_net)
+		grid = online
 	if time_trial_mode:
 		# Zamana karşı: pistte yalnızca oyuncu, pole pozisyonundan.
 		var solo: Array[Dictionary] = []
@@ -507,14 +541,25 @@ func _create_grid() -> void:
 		var car: F1Car = F1Car.new()
 		add_child(car)
 		var is_player_entry: bool = bool(entry.get("is_player", false))
+		var entry_peer: int = int(entry.get("peer_id", 0)) if online_mode else 0
+		# Online: başka makinede simüle edilen araç (diğer insanlar; istemcide AI'lar da) → proxy.
+		var is_proxy: bool = online_mode and not is_player_entry and (entry_peer > 0 or not NetSession.is_host())
 		car.configure_identity(String(entry["id"]), String(entry["name"]), String(entry["short_name"]), String(entry["team_name"]),
 			entry["primary_color"], entry["secondary_color"], entry["helmet_color"])
 		# Görsel paket 3: oyuncu Tasarım Stüdyosu tasarımıyla, AI takımları takım adına göre sabit tasarımla (saf görsel).
-		var design_value: Variant = entry.get("design", null) if is_player_entry else CarDesignDatabase.ai_design_for(String(entry["team_name"]))
+		var design_value: Variant = entry.get("design", null) if (is_player_entry or entry_peer > 0) else CarDesignDatabase.ai_design_for(String(entry["team_name"]))
 		car.visual.set_design(design_value if design_value is Dictionary else CarDesignDatabase.default_design())
 		var accent: Variant = entry.get("accent_color", entry["secondary_color"])
 		car.visual.mat_accent.albedo_color = accent if accent is Color else entry["secondary_color"]
 		car.grid_position = int(entry["grid_position"])
+		car.net_peer_id = entry_peer
+		if is_proxy:
+			car.setup(spline, track_data, false)
+			car.net_proxy = true
+			var slot_proxy: Vector2 = TrackBuilder3D.get_grid_slot(car.grid_position)
+			car.set_grid_start(slot_proxy.x, slot_proxy.y)
+			cars.append(car)
+			continue
 		if not is_player_entry:
 			# Rakip pilotun özel pasifleri (geç fren, temiz hava, start, sollama sonrası ivme...); parçalar nötr.
 			car.base_stats = _ai_driver_stats(entry)
@@ -572,10 +617,17 @@ func _update_lights(dt: float) -> void:
 		_set_lights(_lights_lit)
 	var all_lit_time: float = LIGHTS_INITIAL_DELAY + LIGHT_INTERVAL * 4.0
 	if _lights_lit == 5 and _lights_timer >= all_lit_time + LIGHT_INTERVAL + _lights_out_delay:
+		# Online istemci: sönme anını host bildirir (net_lights_out); burada 5 ışıkta bekler.
+		if online_mode and not NetSession.is_host() and not _net_lights_out_received:
+			return
 		_lights_out()
 
 
 func _lights_out() -> void:
+	if race_state != RaceState.LIGHTS:
+		return
+	if online_mode and NetSession.is_host():
+		NetSession.send_lights_out()
 	AudioManager.play_start_light_beep(true)
 	AudioManager.start_engine_audio()
 	_set_lights(0)
@@ -737,6 +789,8 @@ func _on_player_finished() -> void:
 	# Oyuncu aracı soğuma turunda AI kontrolüne geçer.
 	player.input_enabled = false
 	player.set_ai_driver(F1AIDriver.new(1.0, 1.0, 0.3, 0.2, 0.0, 1))
+	if online_mode:
+		NetSession.send_finished(player.car_id, player.finish_time)
 	_results = _compute_results()
 	var player_position: int = 0
 	for result: Dictionary in _results:
@@ -1030,6 +1084,8 @@ func _finish_card_selection(card: Dictionary, automatic: bool) -> void:
 	var prefix: String = "OTOMATİK • " if automatic else ""
 	UiKit.flash_message(_flash_box, "%s%s: %s Aktif!" % [prefix, String(card.get("rarity_label", "")), String(card.get("name", ""))], color, 1.3)
 	card_chosen.emit(card)
+	if online_mode:
+		NetSession.send_card_taken(player.car_id, String(card.get("id", "")), int(card.get("rarity", 0)))
 	AudioManager.play_card_select()
 	GameState.record_mission_progress("cards_selected", 1)
 	_refresh_card_badges()
@@ -1140,6 +1196,10 @@ func _gap_text(car: F1Car, index: int) -> String:
 # DURAKLATMA
 # ==============================================================================
 func _set_paused(paused: bool) -> void:
+	if online_mode:
+		# Online: yarış durmaz; yalnızca menü açılır (araç otomatik pilotla devam eder).
+		_pause_panel.visible = paused
+		return
 	get_tree().paused = paused
 	_pause_panel.visible = paused
 	AudioManager.set_engine_paused(paused)
@@ -1171,6 +1231,12 @@ func _race_again() -> void:
 
 func _go_to_menu() -> void:
 	get_tree().paused = false
+	if online_mode:
+		if race_state == RaceState.FINISHED and NetSession.is_online:
+			# Bitirdi: bağlantı kalır, menüde lobi açılır (_exit_tree lobiye döndüğünü bildirir).
+			GameState.requested_menu_tab = "race_modes"
+		else:
+			NetSession.leave()
 	get_tree().change_scene_to_file(MAIN_MENU_SCENE)
 
 
@@ -1572,11 +1638,16 @@ func _build_pause_panel() -> Control:
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(info)
 	vbox.add_child(UiKit.make_button("Devam Et", func() -> void: _set_paused(false), true, 15, 42.0))
-	vbox.add_child(UiKit.make_button("Yarışı Yeniden Başlat", _restart_race, false, 15, 42.0))
+	if online_mode:
+		var online_info: Label = UiKit.make_label("Online yarış durmaz — aracın sürmeye devam eder.", 12, UiKit.COLOR_TEXT_DIM)
+		online_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vbox.add_child(online_info)
+	else:
+		vbox.add_child(UiKit.make_button("Yarışı Yeniden Başlat", _restart_race, false, 15, 42.0))
 	if _is_gp:
 		_pause_save_button = UiKit.make_button("Yarışı Kaydet ve Ana Menüye Dön", _save_and_exit_gp, false, 15, 42.0)
 		vbox.add_child(_pause_save_button)
-	vbox.add_child(UiKit.make_button("Ana Menüye Dön", _go_to_menu, false, 15, 42.0))
+	vbox.add_child(UiKit.make_button("Yarıştan Çık (Lobiden Ayrıl)" if online_mode else "Ana Menüye Dön", _go_to_menu, false, 15, 42.0))
 	return overlay
 
 
@@ -1694,7 +1765,11 @@ func _show_results() -> void:
 	var is_career: bool = bool(_progression.get("is_career", false))
 	var passed: bool = bool(_progression.get("career_passed", false))
 	var has_next: bool = passed and int(_progression.get("next_stage", 0)) <= CareerDatabase.TOTAL_STAGES
-	if not _season_summary.is_empty():
+	if online_mode:
+		var lobby_button: Button = UiKit.make_button("LOBİYE DÖN  ▶", _go_to_menu, true, 17, 52.0)
+		lobby_button.custom_minimum_size.x = 240.0
+		buttons.add_child(lobby_button)
+	elif not _season_summary.is_empty():
 		buttons.add_child(UiKit.make_button("Tekrar Yarış", _race_again, false, 15, 46.0))
 		var season_button: Button = UiKit.make_button("SEZON EKRANINA DÖN  ▶", _go_to_season, true, 17, 52.0)
 		season_button.custom_minimum_size.x = 260.0
@@ -1869,8 +1944,11 @@ func _claim_race_rewards(player_position: int) -> void:
 	}
 	_rewards = RaceRewardCalculator.calculate_rewards(summary, GameState.get_vip_bonuses(), GameState.get_current_league())
 	GameState.apply_race_rewards(_rewards)
-	# Aşama 11: kupa, lig ve kariyer aşaması ilerlemesi.
-	_progression = GameState.record_progression_after_race(race_config, player_position, cars.size())
+	# Aşama 11: kupa, lig ve kariyer aşaması ilerlemesi (online yarış kupa / kariyer vermez).
+	if online_mode:
+		_progression = {}
+	else:
+		_progression = GameState.record_progression_after_race(race_config, player_position, cars.size())
 	# Aşama 10: yarış sonu görev ilerlemesi (tek seferlik blok).
 	GameState.record_mission_progress("races_completed", 1)
 	if player_position == 1:
@@ -2818,6 +2896,11 @@ func _get_player_screen_rect() -> Rect2:
 
 func _exit_tree() -> void:
 	AudioManager.stop_engine_audio()
+	if online_mode:
+		if NetSession.race_handler == self:
+			NetSession.race_handler = null
+		if NetSession.is_online and race_state == RaceState.FINISHED:
+			NetSession.report_in_lobby()
 	# Öğretici sonrası görev ilerlemesi yeniden açık.
 	GameState.mission_progress_enabled = true
 
@@ -3122,3 +3205,80 @@ func _ai_driver_stats(entry: Dictionary) -> Dictionary:
 	stats["driver_overtake_cooldown_mult"] = float(b["overtake_cooldown_mult"])
 	stats["driver_tire_wear_mult"] = float(b["tire_wear_mult"])
 	return stats
+
+
+# ==============================================================================
+# ONLINE (NetSession → RaceManager)
+# ==============================================================================
+## Bu makinede simüle edilen araçların durumları: istemci yalnız kendi aracı, host kendi aracı + AI.
+func _net_send_states() -> void:
+	var batch: Array = []
+	for car: F1Car in cars:
+		if car.net_proxy:
+			continue
+		batch.append(car.net_pack_state())
+	NetSession.send_states(batch)
+
+
+## Host: herkes hazır → aynı sönme gecikmesiyle ışıklar.
+func net_begin_lights(lights_out_delay: float) -> void:
+	if race_state != RaceState.SETUP:
+		return
+	_begin_lights()
+	_lights_out_delay = lights_out_delay
+
+
+func net_lights_out() -> void:
+	_net_lights_out_received = true
+	if race_state == RaceState.LIGHTS and _lights_lit >= 5:
+		_lights_out()
+
+
+## Gelen durum paketi. Güvenlik: istemci yalnız kendi aracını, host (peer 1) AI'ları da gönderebilir.
+func net_apply_states(sender: int, batch: Array) -> void:
+	var now: float = float(Time.get_ticks_usec()) / 1000000.0
+	for raw: Variant in batch:
+		if not (raw is Array) or (raw as Array).is_empty():
+			continue
+		var state: Array = raw
+		var car: F1Car = _find_car(String(state[0]))
+		if car == null or not car.net_proxy:
+			continue
+		if car.net_peer_id != sender and not (sender == 1 and car.net_peer_id == 0):
+			continue
+		car.net_push_state(state, now)
+
+
+func net_car_finished(sender: int, car_id: String, finish_time: float) -> void:
+	var car: F1Car = _find_car(car_id)
+	if car == null or not car.net_proxy or car.net_peer_id != sender or car.has_finished:
+		return
+	car.has_finished = true
+	car.finish_time = finish_time
+
+
+func net_card_taken(sender: int, car_id: String, card_id: String, rarity: int) -> void:
+	var car: F1Car = _find_car(car_id)
+	if car == null or car.net_peer_id != sender:
+		return
+	_announce_ai_card(car, SkillCardDatabase.build_card(card_id, rarity))
+
+
+## Bir oyuncu koptu: aracı yarış dışı (DNF).
+func net_peer_left(peer_id: int) -> void:
+	for car: F1Car in cars:
+		if car.net_proxy and car.net_peer_id == peer_id and not car.has_finished:
+			car.is_retired = true
+			car.retire_reason = "Bağlantı koptu"
+			if _flash_box != null:
+				UiKit.flash_message(_flash_box, "%s BAĞLANTISI KOPTU" % car.driver_name.to_upper(), UiKit.COLOR_BRAKE, 1.6)
+
+
+## Host koptu: diğer tüm araçlar yarış dışı, sen yarışı tek başına bitirebilirsin.
+func net_host_lost() -> void:
+	for car: F1Car in cars:
+		if car.net_proxy and not car.has_finished:
+			car.is_retired = true
+			car.retire_reason = "Bağlantı koptu"
+	if _flash_box != null:
+		UiKit.flash_message(_flash_box, "LOBİ SAHİBİYLE BAĞLANTI KOPTU", UiKit.COLOR_BRAKE, 2.5)

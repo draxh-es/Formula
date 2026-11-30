@@ -510,6 +510,27 @@ var _vis_dist_curr: float = 0.0
 var _vis_lat_prev: float = 0.0
 var _vis_lat_curr: float = 0.0
 
+# --- ONLINE (NetSession) ---
+## true: bu araç başka bir makinede simüle edilir; burada yalnızca ağdan gelen durumlar çizilir.
+var net_proxy: bool = false
+## Online insan oyuncunun peer kimliği (AI ve yerel oyuncu: 0 / kendi id).
+var net_peer_id: int = 0
+## Alınan durumlar: [alış_zamanı, total_distance, lateral, speed, slip, steer, flags, lap, finish_time, best, last, lat_vel]
+var _net_buffer: Array = []
+## Interpolasyon gecikmesi (sn): ~3 durum paketi (30 Hz) tampon → titremesiz hareket.
+const NET_INTERP_DELAY: float = 0.1
+## Paket gelmezse en fazla bu kadar ileri tahmin (sn).
+const NET_MAX_EXTRAPOLATE: float = 0.25
+## Bu süreden uzun paket gelmezse (donan / takılan oyuncu) araç "hayalet" olur: kimseyi engellemez.
+const NET_STALE_TIME: float = 1.0
+var net_stale: bool = false
+const NET_FLAG_BRAKING: int = 1
+const NET_FLAG_OVERTAKE: int = 2
+const NET_FLAG_FINISHED: int = 4
+const NET_FLAG_KERB: int = 8
+const NET_FLAG_STARTED: int = 16
+const NET_FLAG_RETIRED: int = 32
+
 
 func _init() -> void:
 	_rng.randomize()
@@ -757,6 +778,106 @@ func mark_finished(race_elapsed_time: float) -> void:
 	finish_time = race_elapsed_time
 	is_overtake_mode = false
 	overtake_timer = 0.0
+
+
+# ==============================================================================
+# ONLINE — durum paketleme / proxy çizimi
+# ==============================================================================
+## Bu aracın ağ durumu (gönderen tarafta, fizik tick'inden sonra).
+func net_pack_state() -> Array:
+	var flags: int = 0
+	if is_braking: flags |= NET_FLAG_BRAKING
+	if is_overtake_mode: flags |= NET_FLAG_OVERTAKE
+	if has_finished: flags |= NET_FLAG_FINISHED
+	if is_on_kerb: flags |= NET_FLAG_KERB
+	if race_started: flags |= NET_FLAG_STARTED
+	if is_retired: flags |= NET_FLAG_RETIRED
+	return [car_id, total_distance, lateral_pos, current_speed, oversteer.slip, steer_input, flags,
+		current_lap, finish_time, best_lap_time, last_lap_time, get_total_lateral_velocity()]
+
+
+## Donan oyuncunun aracı yarı saydam (hayalet) görünür.
+func _net_set_ghost_look(node: Node, amount: float) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).transparency = amount
+	for child: Node in node.get_children():
+		_net_set_ghost_look(child, amount)
+
+
+## Ağdan gelen durum (alıcı tarafta). Bozuk / eksik paketler yok sayılır.
+func net_push_state(state: Array, receive_time: float) -> void:
+	if state.size() < 12:
+		return
+	var entry: Array = [receive_time]
+	for i: int in range(1, 12):
+		var value: Variant = state[i]
+		if not (value is float or value is int):
+			return
+		entry.append(float(value))
+	_net_buffer.append(entry)
+	while _net_buffer.size() > 24:
+		_net_buffer.pop_front()
+
+
+## Proxy fizik adımı: tampondan (şimdi − gecikme) anındaki durumu interpolasyonla uygular.
+func net_proxy_step(now: float) -> void:
+	if spline == null:
+		return
+	if _net_buffer.is_empty():
+		net_stale = true
+		return
+	var was_stale: bool = net_stale
+	net_stale = now - float(_net_buffer[_net_buffer.size() - 1][0]) > NET_STALE_TIME
+	if was_stale != net_stale and visual != null:
+		_net_set_ghost_look(visual, 0.6 if net_stale else 0.0)
+	var render_time: float = now - NET_INTERP_DELAY
+	var a: Array = _net_buffer[0]
+	var b: Array = a
+	for i: int in range(_net_buffer.size() - 1, -1, -1):
+		if float(_net_buffer[i][0]) <= render_time:
+			a = _net_buffer[i]
+			b = _net_buffer[i + 1] if i + 1 < _net_buffer.size() else a
+			break
+	var total: float
+	var lat: float
+	if b != a:
+		var span: float = maxf(float(b[0]) - float(a[0]), 0.0001)
+		var w: float = clampf((render_time - float(a[0])) / span, 0.0, 1.0)
+		total = lerpf(float(a[1]), float(b[1]), w)
+		lat = lerpf(float(a[2]), float(b[2]), w)
+		current_speed = lerpf(float(a[3]), float(b[3]), w)
+		oversteer.slip = lerp_angle(float(a[4]), float(b[4]), w)
+		steer_input = lerpf(float(a[5]), float(b[5]), w)
+	else:
+		# Son paketten sonrası: hızla kısa süre ileri tahmin.
+		var ahead: float = clampf(render_time - float(a[0]), 0.0, NET_MAX_EXTRAPOLATE)
+		total = float(a[1]) + float(a[3]) * ahead
+		lat = float(a[2])
+		current_speed = float(a[3])
+		oversteer.slip = float(a[4])
+		steer_input = float(a[5])
+	var flags: int = int(b[6])
+	total_distance = total
+	distance_on_track = spline.wrap_distance(total)
+	lateral_pos = lat
+	lateral_velocity = float(b[11])
+	slide_velocity = 0.0
+	is_braking = (flags & NET_FLAG_BRAKING) != 0
+	is_overtake_mode = (flags & NET_FLAG_OVERTAKE) != 0
+	is_on_kerb = (flags & NET_FLAG_KERB) != 0
+	race_started = (flags & NET_FLAG_STARTED) != 0
+	if (flags & NET_FLAG_RETIRED) != 0:
+		is_retired = true
+	current_lap = int(b[7])
+	best_lap_time = float(b[9])
+	last_lap_time = float(b[10])
+	if (flags & NET_FLAG_FINISHED) != 0 and not has_finished:
+		has_finished = true
+		finish_time = float(b[8])
+	# Eski paketleri at (render zamanından önceki birini tut).
+	while _net_buffer.size() > 2 and float(_net_buffer[1][0]) <= render_time:
+		_net_buffer.pop_front()
+	_update_transform(false)
 
 
 # ==============================================================================
@@ -1840,7 +1961,7 @@ func apply_gp_car_snapshot(snap: Dictionary) -> void:
 # ==============================================================================
 ## Pit yolunda veya yarış dışı: ana pist etkileşimlerine katılmaz.
 func is_out_of_play() -> bool:
-	return is_retired or tutorial_parked or pit_state != PitState.ON_TRACK
+	return is_retired or tutorial_parked or net_stale or pit_state != PitState.ON_TRACK
 
 
 ## Aracı yarış dışı bırakır (DNF). Araç yavaşlayıp pist kenarında durur.

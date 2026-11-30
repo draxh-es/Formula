@@ -112,6 +112,9 @@ func _ready() -> void:
 	EventBus.notification_pushed.emit("Hoş geldin, %s! Garajın hazır." % GameState.player_name, COLOR_ACCENT)
 	if not GameState.progress_intro_seen:
 		_show_progress_intro.call_deferred()
+	# Online yarıştan dönüldü (bağlantı açık): lobi doğrudan açılır.
+	if NetSession.is_online:
+		(func() -> void: add_child(OnlineLobbyPanel.new())).call_deferred()
 
 
 func _connect_signals() -> void:
@@ -364,6 +367,7 @@ func _render_current_screen() -> void:
 			_build_panel_screen("garage", GaragePanel.new())
 		"race_modes":
 			_build_panel_screen("race_modes", RaceModesPanel.new())
+			_content_root.add_child(_make_online_section())
 			_content_root.add_child(_make_practice_section())
 		"leagues":
 			_build_panel_screen("leagues", LeaguesPanel.new())
@@ -616,6 +620,27 @@ func _refresh_home_tiles() -> void:
 # ------------------------------------------------------------------------------
 # YARIŞ SEKMESİ EKİ: antrenman + pist rehberi
 # ------------------------------------------------------------------------------
+## Yarış sekmesi: Online Yarış girişi (lobi kur / katıl).
+func _make_online_section() -> Control:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", GameTheme.make_style(Color(0.09, 0.10, 0.13, 0.9), 6, COLOR_BORDER, 1, 18, 14))
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	panel.add_child(row)
+	var texts: VBoxContainer = VBoxContainer.new()
+	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	texts.add_child(UiKit.make_label("ONLINE YARIŞ", 16, COLOR_TEXT, true))
+	var detail: Label = UiKit.make_label("Arkadaşlarınla aynı pistte yarış: 2–8 oyuncu, boş yerlerde rakip pilotlar. Lobi kur ya da bir lobiye katıl.", 13, COLOR_TEXT_DIM)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	texts.add_child(detail)
+	row.add_child(texts)
+	var open: Button = UiKit.make_button("Lobiye Git" if NetSession.is_online else "Online Yarış", func() -> void: add_child(OnlineLobbyPanel.new()), true, 15, 44.0)
+	open.custom_minimum_size.x = 200
+	open.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(open)
+	return panel
+
+
 func _make_practice_section() -> Control:
 	var panel: PanelContainer = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", GameTheme.make_style(Color(0.09, 0.10, 0.13, 0.9), 6, COLOR_BORDER, 1, 18, 14))

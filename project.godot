@@ -26,6 +26,7 @@ GameState="*res://scripts/autoload/game_state.gd"
 DevConsole="*res://scripts/autoload/dev_console_layer.gd"
 UiFx="*res://scripts/autoload/ui_fx.gd"
 PadInput="*res://scripts/autoload/pad_input.gd"
+NetSession="*res://scripts/autoload/net_session.gd"
 
 [display]
 
