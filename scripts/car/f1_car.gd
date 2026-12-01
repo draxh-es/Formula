@@ -517,6 +517,8 @@ var net_proxy: bool = false
 var net_peer_id: int = 0
 ## Alınan durumlar: [alış_zamanı, total_distance, lateral, speed, slip, steer, flags, lap, finish_time, best, last, lat_vel]
 var _net_buffer: Array = []
+## Proxy yarış saati için son net_proxy_step zamanı (liderle fark hesabı _timing okur).
+var _net_last_step: float = -1.0
 ## Interpolasyon gecikmesi (sn): ~3 durum paketi (30 Hz) tampon → titremesiz hareket.
 const NET_INTERP_DELAY: float = 0.1
 ## Paket gelmezse en fazla bu kadar ileri tahmin (sn).
@@ -868,6 +870,12 @@ func net_proxy_step(now: float) -> void:
 	race_started = (flags & NET_FLAG_STARTED) != 0
 	if (flags & NET_FLAG_RETIRED) != 0:
 		is_retired = true
+	# Proxy kendi yarış saatini ve mesafe→zaman örneklerini tutar (sıralamadaki "+x.x" farkları).
+	if race_started and not has_finished and _net_last_step >= 0.0:
+		race_clock += maxf(now - _net_last_step, 0.0)
+	_net_last_step = now
+	if race_started:
+		_record_timing()
 	current_lap = int(b[7])
 	best_lap_time = float(b[9])
 	last_lap_time = float(b[10])
