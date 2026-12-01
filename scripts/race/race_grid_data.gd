@@ -190,12 +190,12 @@ static func build_grid(car_count: int, player_name: String, active_driver: Dicti
 	var has_range: bool = grid_options.has("ai_pace_min") and grid_options.has("ai_pace_max")
 	var pace_min: float = float(grid_options.get("ai_pace_min", 0.975))
 	var pace_max: float = float(grid_options.get("ai_pace_max", 1.020))
-	# turn-physics: AI sürüş becerisi (0 Çaylak .. 1 Elit). Taban kariyer aşaması / ligden gelir;
+	# turn-physics: AI sürüş becerisi (0 Profesyonel .. 1 İmmortal; seviye ligden / aşamadan, takım farkı seviye içinde). Taban kariyer aşaması / ligden gelir;
 	# hızlı takımların pilotları biraz daha usta (±0.06, tempo eşlemesinden önceki takım temposuna göre).
 	var skill_base: float = clampf(float(grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL)), 0.0, 1.0)
 	for entry: Dictionary in ai_entries:
 		var team_t: float = clampf((float(entry["skill_pace"]) - 0.975) / 0.045, 0.0, 1.0)
-		entry["ai_skill"] = clampf(skill_base + (team_t - 0.5) * 0.12, 0.0, 1.0)
+		entry["ai_skill"] = F1AIDriver.clamp_skill_to_level(skill_base + (team_t - 0.5) * 0.12, skill_base)
 	if has_range:
 		for entry: Dictionary in ai_entries:
 			var t: float = clampf((float(entry["skill_pace"]) - 0.975) / 0.045, 0.0, 1.0)

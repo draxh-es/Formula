@@ -510,3 +510,13 @@ kaçırma) o noktaya ışınla (`_update_transform(true)`), kısa açıklama + t
 - Bilinen eksikler: kapı geçişi `_process`'te (tam determinizm için fizik tick'ine taşınmalı); istemcide host AI'larının bitiş
   bildirimi sonuç ekranı hesaplandıktan sonra gelebilir (tahmini süre görünür); oyuncu aracı istemci-otoritatif (hile koruması orta:
   host yalnız kimlik doğrular, hız / konum makullüğü kontrolü yok); oturum ortası yeniden bağlanma yok.
+
+## PİLOT SEVİYELERİ (pilot-zorluk dalı, 2026-12-01)
+- Kullanıcı isteği: 5 seviye (Çaylak/Amatör/Kulüp/Profesyonel/Elit) yerine 3 güçlü seviye; İmmortal Atak tuşu gibi.
+- `F1AIDriver.SKILL_LEVELS`: beceri 0–0.4 **Profesyonel** (viraj payı 0.955–0.965, çizgi %90–96, hata 0.010/sn),
+  0.4–0.8 **Elit** (0.97–0.98, çizginin tamamı, 0.004), 0.8–1 **İmmortal** (`always_attack`: F1Car `attack_active` → ATTACK_MARGIN
+  1.02, geç fren zarfı ×1.10, limitte gazla arka kayma, lastik ×1.35; hata 0.002). Pit / bitiş / yarış dışında Atak kapalı.
+- Lig: Bronz/Gümüş/Altın Profesyonel, Platin/Elmas Elit, Usta/Şampiyon İmmortal. Kariyer: aşama 1–12 Pro, 13–24 Elit, 25–30 İmmortal.
+  Takım farkı (±0.06) `clamp_skill_to_level` ile seviye içinde kalır (grid tek seviye).
+- Ölçüm (Silverstone 3 tur, oyuncu stok araç oto çizgi): Bronz AI bitişleri eskiden 250–262 sn → şimdi 244–258;
+  Monaco İmmortal en iyi tur ~54 sn (Elit ~59). Savrulma yok (0 spin).

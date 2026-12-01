@@ -12,23 +12,21 @@ extends RefCounted
 ## TURN-PHYSICS: İdeal çizgi pist başına hesaplanan en az eğrilikli yarış çizgisidir (RacingLine).
 ## Direksiyon "hedef yatay hız" komutudur: çizginin eğiminden ileri besleme + konum hatası düzeltmesi;
 ## tam kırma (bang-bang) yok, böylece lastik limitinde gereksiz understeer üretmez.
-## SÜRÜŞ BECERİSİ (driving_skill 0..1, 5 seviye: Çaylak → Elit) yalnızca sürücüyü etkiler, fizik aynıdır:
-##   • corner_margin: otomatik pilotun viraj limitine yaklaşma oranı (Çaylak 0.90 → Elit 0.97 = oyuncu)
-##   • çizgi kullanımı: yarış çizgisinin genişliğinin ne kadarını kullandığı (Çaylak %55 → Elit %100)
-## Kariyer aşaması / lig AI becerisini belirler (skill_for_career_stage / skill_for_league).
+## SÜRÜŞ BECERİSİ (driving_skill 0..1) 3 pilot seviyesine düşer; yalnızca sürücüyü etkiler, fizik aynıdır:
+##   • Profesyonel (0–0.4): limitin %95.5–96.5'i, çizginin %90–96'sı, az hata.
+##   • Elit (0.4–0.8): limitin %97–98'i (manuel oyuncu 0.98), çizginin tamamı, nadir hata.
+##   • İmmortal (0.8–1): ATAK tuşu hep basılı gibi sürer (F1Car.ATTACK_MARGIN limit, geç fren zarfı,
+##     limitte gazla arka kayabilir, lastik ×1.35 aşınır); hata çok nadir.
+## Seviye içinde beceri değeri payı küçük farklar verir. Kariyer aşaması / lig beceriyi belirler
+## (skill_for_career_stage / skill_for_league).
 
-## Sürüş becerisi seviyeleri (alt sınır → ad).
+## Pilot seviyeleri (alt sınır → ad, viraj payı aralığı, çizgi kullanımı aralığı, hata oranı 1/sn, Atak).
 const SKILL_LEVELS: Array[Dictionary] = [
-	{"min": 0.0, "name": "Çaylak"},
-	{"min": 0.2, "name": "Amatör"},
-	{"min": 0.4, "name": "Kulüp"},
-	{"min": 0.6, "name": "Profesyonel"},
-	{"min": 0.8, "name": "Elit"},
+	{"min": 0.0, "name": "Profesyonel", "margin": Vector2(0.955, 0.965), "line": Vector2(0.90, 0.96), "mistake": 0.010, "attack": false},
+	{"min": 0.4, "name": "Elit", "margin": Vector2(0.970, 0.980), "line": Vector2(1.0, 1.0), "mistake": 0.004, "attack": false},
+	{"min": 0.8, "name": "İmmortal", "margin": Vector2(0.980, 0.980), "line": Vector2(1.0, 1.0), "mistake": 0.002, "attack": true},
 ]
-const DEFAULT_SKILL: float = 0.75
-const CORNER_MARGIN_ROOKIE: float = 0.90
-const CORNER_MARGIN_ELITE: float = 0.97
-const LINE_USAGE_ROOKIE: float = 0.55
+const DEFAULT_SKILL: float = 0.6
 ## Direksiyon kontrolü: hedefe ileri bakış süresi (sn) ve konum hatası kazancı (1/sn).
 const PREVIEW_TIME: float = 0.35
 const LATERAL_GAIN: float = 1.6
@@ -57,12 +55,16 @@ var cornering_skill: float = 1.0
 var aggression: float = 0.5
 var defend_tendency: float = 0.5
 var preferred_line: float = 0.0
-## Sürüş becerisi 0 (Çaylak) .. 1 (Elit).
+## Sürüş becerisi 0 (Profesyonel) .. 1 (İmmortal).
 var driving_skill: float = DEFAULT_SKILL
-## Otomatik pilotun viraj limit payı (F1Car.get_target_margin okur).
-var corner_margin: float = CORNER_MARGIN_ELITE
+## Otomatik pilotun viraj limit payı (F1Car.get_target_margin okur; İmmortal'da Atak payı geçerli).
+var corner_margin: float = 0.975
 ## Yarış çizgisi genişliğinin kullanılan oranı.
 var line_usage: float = 1.0
+## Limitte hata olasılığı (1/sn, CarOversteer).
+var mistake_rate: float = 0.004
+## İmmortal: Atak tuşu hep basılı gibi (F1Car.attack_active).
+var always_attack: bool = false
 ## Otomatik yarış çizgisi (oyuncu, L tuşu): sollama / savunma / hava koridoru yok; yalnızca çizgi + yan yana güvenlik.
 var follow_line_only: bool = false
 var _plan_line: RacingLine = null
@@ -105,25 +107,47 @@ static func from_grid_entry(entry: Dictionary) -> F1AIDriver:
 
 func set_driving_skill(skill: float) -> void:
 	driving_skill = clampf(skill, 0.0, 1.0)
-	corner_margin = lerpf(CORNER_MARGIN_ROOKIE, CORNER_MARGIN_ELITE, driving_skill)
-	line_usage = lerpf(LINE_USAGE_ROOKIE, 1.0, driving_skill)
+	var index: int = get_skill_level_index(driving_skill)
+	var level: Dictionary = SKILL_LEVELS[index]
+	var low: float = float(level["min"])
+	var high: float = float(SKILL_LEVELS[index + 1]["min"]) if index + 1 < SKILL_LEVELS.size() else 1.0
+	var t: float = clampf((driving_skill - low) / maxf(high - low, 0.0001), 0.0, 1.0)
+	var margin: Vector2 = level["margin"]
+	var line: Vector2 = level["line"]
+	corner_margin = lerpf(margin.x, margin.y, t)
+	line_usage = lerpf(line.x, line.y, t)
+	mistake_rate = float(level["mistake"])
+	always_attack = bool(level["attack"])
 
 
-## Beceri seviyesinin Türkçe adı (Çaylak / Amatör / Kulüp / Profesyonel / Elit).
-static func get_skill_level_name(skill: float) -> String:
-	var result: String = String(SKILL_LEVELS[0]["name"])
-	for level: Dictionary in SKILL_LEVELS:
-		if skill >= float(level["min"]) - 0.0001:
-			result = String(level["name"])
+## Becerinin seviye indeksi (0 Profesyonel, 1 Elit, 2 İmmortal).
+static func get_skill_level_index(skill: float) -> int:
+	var result: int = 0
+	for i: int in SKILL_LEVELS.size():
+		if skill >= float(SKILL_LEVELS[i]["min"]) - 0.0001:
+			result = i
 	return result
 
 
-## Kariyer: aşama 1 → 0.0 (Çaylak), aşama 30 → 1.0 (Elit), doğrusal.
+## Beceri seviyesinin Türkçe adı (Profesyonel / Elit / İmmortal).
+static func get_skill_level_name(skill: float) -> String:
+	return String(SKILL_LEVELS[get_skill_level_index(skill)]["name"])
+
+
+## Becerinin kendi seviyesi içinde kalacak şekilde kırpılması (takım farkı seviye atlatmasın).
+static func clamp_skill_to_level(skill: float, level_skill: float) -> float:
+	var index: int = get_skill_level_index(level_skill)
+	var low: float = float(SKILL_LEVELS[index]["min"])
+	var high: float = float(SKILL_LEVELS[index + 1]["min"]) - 0.001 if index + 1 < SKILL_LEVELS.size() else 1.0
+	return clampf(skill, low, high)
+
+
+## Kariyer: aşama 1 → 0.0 (Profesyonel), aşama 30 → 1.0 (İmmortal), doğrusal.
 static func skill_for_career_stage(stage: int) -> float:
 	return clampf(float(clampi(stage, 1, CareerDatabase.TOTAL_STAGES) - 1) / float(CareerDatabase.TOTAL_STAGES - 1), 0.0, 1.0)
 
 
-## Lig: Bronz → 0.0 (Çaylak), Şampiyon → 1.0 (Elit), doğrusal.
+## Lig: Bronz → 0.0 (Profesyonel), Şampiyon → 1.0 (İmmortal), doğrusal.
 static func skill_for_league(league_index: int) -> float:
 	var last: int = maxi(LeagueManager.get_league_count() - 1, 1)
 	return clampf(float(clampi(league_index, 0, last)) / float(last), 0.0, 1.0)

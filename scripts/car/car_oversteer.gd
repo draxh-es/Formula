@@ -13,7 +13,7 @@ extends RefCounted
 ##   1) Limitte sert direksiyon: tutuş kullanımı > SNAP_USAGE iken yol eğriliğinin ani değişimi (yanal sarsıntı).
 ##   2) Çim / kerb: virajda çimde sürekli, limitte kerb'de küçük itki ("arka tekerle çime / kerb'e girme").
 ##   3) Temas: yan yana temasın başladığı an.
-##   4) AI hatası: limitte, beceriye bağlı küçük olasılık (Çaylak sık, Elit nadir). Deterministik RNG.
+##   4) AI hatası: limitte, beceriye bağlı küçük olasılık (Profesyonel 0.010, Elit 0.004, İmmortal 0.002 — F1AIDriver.SKILL_LEVELS). Deterministik RNG.
 ##   GP'de aşınmış lastik (sağlık < WORN_HEALTH) itkileri büyütür, spin eşiğini düşürür.
 ## risk_scale (F1Car her tick verir): manuel oyuncu 1.0, otomatik yarış çizgisi AUTO_LINE_RISK, AI 1.0.
 ## Mod (Ayarlar → "Savrulma"): 0 Kapalı, 1 Hafif, 2 Gerçekçi — tüm araçlar için aynı.
@@ -50,11 +50,9 @@ const KERB_RATE: float = 0.55                 # rad/sn² (limitte kerb'de)
 static var attack_power_usage: float = 0.80
 static var attack_power_rate: float = 3.0
 const CONTACT_IMPULSE: float = 0.55           # rad/sn (temas başlangıcı, 60 m/sn'de)
-const AI_MISTAKE_ROOKIE: float = 0.03         # 1/sn, limite yakınken (Çaylak)
-const AI_MISTAKE_ELITE: float = 0.004         # 1/sn, limite yakınken (Elit)
 const AI_MISTAKE_IMPULSE: float = 2.2         # rad/sn (0.5–1.0 kat rastgele)
 const AI_BIG_MISTAKE_CHANCE: float = 0.15     # hatanın büyük (×2) olma olasılığı — Gerçekçi modda spine dönebilir
-const AI_MISTAKE_USAGE: float = 0.72         # AI hatası bu tutuş kullanımının üstünde (Çaylak ~0.81, Elit ~0.94)
+const AI_MISTAKE_USAGE: float = 0.72         # AI hatası bu tutuş kullanımının üstünde (Profesyonel ~0.96, Elit/İmmortal ~0.98+)
 const AUTO_LINE_RISK: float = 0.2             # otomatik yarış çizgisinde itki çarpanı
 const WORN_HEALTH: float = 40.0               # % lastik sağlığı
 static var slide_decel: float = 32.0           # m/sn² · |sin(slip)| — kayarken hız kaybı (16 → 32, 2026-11-28: kayma başı ~10 → ~19 km/s)

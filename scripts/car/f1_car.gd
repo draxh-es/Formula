@@ -1136,6 +1136,10 @@ func physics_step(delta: float, all_cars: Array[F1Car]) -> void:
 		and InputMap.has_action("slow_down") and Input.is_action_pressed("slow_down")
 	controls.attack = is_player and not has_finished and input_enabled and not is_out_of_play() \
 		and InputMap.has_action("attack") and Input.is_action_pressed("attack")
+	# İmmortal AI: Atak hep basılı (pit / bitiş / yarış dışı hariç).
+	if not is_player and ai_driver != null and ai_driver.always_attack and not has_finished and not is_out_of_play() \
+			and pit_state == PitState.ON_TRACK:
+		controls.attack = true
 	attack_active = controls.attack and race_started and not _launch_waiting and _start_delay <= 0.0
 	if is_retired:
 		# Yarış dışı araç pist kenarına çekilip durur.
@@ -1459,7 +1463,7 @@ func _update_on_track(dt: float) -> void:
 	if is_player:
 		risk = CarOversteer.AUTO_LINE_RISK if auto_line_steering and not attack_active else 1.0
 	elif ai_driver != null:
-		mistake_rate = lerpf(CarOversteer.AI_MISTAKE_ROOKIE, CarOversteer.AI_MISTAKE_ELITE, ai_driver.driving_skill)
+		mistake_rate = ai_driver.mistake_rate
 	oversteer.step(self, dt, usage, risk, mistake_rate, tire_health if tire_wear_enabled else 100.0, is_player)
 	if oversteer.is_spinning:
 		controls.throttle = 0.0
@@ -1497,12 +1501,14 @@ func get_corner_scale() -> float:
 		* get_modifier_multiplier("cornering") * pace_multiplier * cornering_multiplier * _tire_corner_mult
 
 
-## Otomatik pilotun viraj limit payı: oyuncu CarPhysics.target_margin; AI sürücü becerisine göre
-## (Çaylak 0.90 → Elit 0.97). Fizik aynıdır, yalnızca sürücünün ne kadar zorladığı değişir.
+## Otomatik pilotun viraj limit payı: oyuncu CarPhysics.target_margin; AI pilot seviyesine göre
+## (Profesyonel 0.955 → Elit 0.98; İmmortal Atak payı ATTACK_MARGIN). Fizik aynıdır, yalnızca sürücünün ne kadar zorladığı değişir.
 func get_target_margin() -> float:
 	if not is_player and ai_driver != null:
 		# Dar sokak pistinde (duvarlar arası, kaçış alanı az) AI biraz daha temkinli.
 		var street_caution: float = 0.02 if spline != null and spline.is_street_circuit() else 0.0
+		if attack_active:
+			return ATTACK_MARGIN - street_caution
 		return minf(ai_driver.corner_margin, physics.target_margin) - street_caution
 	if attack_active:
 		return ATTACK_MARGIN

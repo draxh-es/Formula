@@ -1978,7 +1978,7 @@ func _make_mode_badge_label() -> Label:
 	return null
 
 
-## turn-physics: rakip AI sürüş becerisi seviyesi (büyük harf, ör. "ÇAYLAK").
+## turn-physics: rakip AI sürüş becerisi seviyesi (büyük harf, ör. "İMMORTAL").
 func _ai_skill_badge() -> String:
 	return _upper_tr(F1AIDriver.get_skill_level_name(float(_grid_options.get("ai_skill", F1AIDriver.DEFAULT_SKILL))))
 

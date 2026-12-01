@@ -335,7 +335,7 @@ func compute_target_speed(car: F1Car, corner_scale: float, mech_grip: float, aer
 	rights.resize(count + 2)
 	spline.get_fine_frame(d0, centers, rights, 0)
 
-	# Limit payı: oyuncu target_margin; AI sürücü becerisine göre (Çaylak daha temkinli).
+	# Limit payı: oyuncu target_margin; AI pilot seviyesine göre (Profesyonel daha temkinli, İmmortal Atak).
 	var margin: float = car.get_target_margin()
 	var brake_env: float = decel * envelope_brake_factor * car.get_attack_brake_mult()
 	# Ne kadar ileri bakılmalı: kabaca şimdiki hız + 15 m/sn'den, sürtünme çemberinin bıraktığı
